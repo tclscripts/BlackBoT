@@ -3,8 +3,8 @@
 import time
 import threading
 import re
+from twisted.internet import reactor
 from core.log import get_logger
-from core.threading_utils import ThreadWorker, get_event
 
 logger = get_logger("ban_manager")
 
@@ -32,11 +32,63 @@ def _normalize_banmask_for_mode(ban_mask: str, ident: str | None, host: str | No
     return mask
 
 
+class _Ban:
+    """One stored ban, ready to be matched."""
+
+    __slots__ = ("id", "table", "mask", "type", "reason", "expires", "literal", "host", "real")
+
+    def __init__(self, row):
+        scope, self.id, self.mask = row[0], row[1], row[6] or ""
+        self.table = "BANS_GLOBAL" if scope == "GLOBAL" else "BANS_LOCAL"
+        self.type = (row[7] or "mask").lower()
+        self.reason = row[9] or "no reason"
+        self.expires = row[12]
+        self.literal = ""
+        self.real = None
+        if self.type == "regex":
+            self.host = re.compile(self.mask)
+            return
+        mask, sep, real = self.mask.partition(":")
+        # the longest part without wildcards: a user without it cannot match, and looking for it is cheap
+        self.literal = max(re.split(r"[*?]", mask.lower()), key=len)
+        self.host = mask_to_regex(mask)
+        if sep:
+            # up to 1.0.46 the hop count of the WHO reply was stored in front of the real name
+            self.real = [mask_to_regex(r) for r in {real, strip_hops(real)}]
+
+    def matches(self, text, forms, realname):
+        if self.literal not in text:
+            return False
+        if self.type == "regex":
+            if any(self.host.search(u) for u in forms):
+                return True
+            return bool(realname) and (any(self.host.search(f"{u}:{realname}") for u in forms)
+                                       or bool(self.host.search(realname)))
+        if not any(self.host.match(u) for u in forms):
+            return False
+        return self.real is None or bool(realname) and any(r.match(realname) for r in self.real)
+
+
+def strip_hops(text):
+    """The real name of a WHO reply without the number of servers in front of it."""
+    hops, _, realname = text.partition(" ")
+    return realname if hops.isdigit() and realname else text
+
+
+def mask_to_regex(mask):
+    """IRC wildcard mask to regex. Case does not matter, as on the IRC server."""
+    esc = re.escape(mask).replace(r'\*', '.*').replace(r'\?', '.')
+    return re.compile(esc + r'\Z', re.IGNORECASE)
+
+
 class BanExpirationManager:
     """
-    Manages ban expiration with a single optimized timer thread.
-    Only monitors the nearest expiring ban to minimize system overhead.
+    Matches users against the stored bans and removes the bans that expired.
+    Everything except _bans_for runs on the reactor thread.
     """
+
+    FIRST_RUN = 60  # seconds after signing on
+    RETRY = 60
 
     def __init__(self, bot_instance):
         """
@@ -49,244 +101,115 @@ class BanExpirationManager:
         self.sql = bot_instance.sql
         self.botId = bot_instance.botId
 
-        # Thread control
-        self._lock = threading.RLock()
-        self._timer_thread = None
-        self._next_expiration = None  # (ban_id, expires_at, table, channel)
+        self._timer = None
         self._running = False
 
+        # Stored bans, read again only after a change
+        self._bans_lock = threading.Lock()
+        self._bans_version = None
+        self._bans = {}  # channel in lower case, "" for global -> [_Ban]
+        self._recent = {}  # what was just done on a channel -> time, so it is not sent twice
+
+    def _bans_for(self, channel):
+        with self._bans_lock:
+            version = self.sql.bans_version
+            if version != self._bans_version:
+                bans = {}
+                for row in self.sql.sqlite_get_active_bans(self.botId):
+                    try:
+                        ban = _Ban(row)
+                    except re.error as e:
+                        logger.error(f"Invalid regex in ban ID {row[1]}: {e}")
+                        continue
+                    bans.setdefault((row[3] or "").lower(), []).append(ban)
+                self._bans, self._bans_version = bans, version
+            return self._bans.get("", ()), self._bans.get((channel or "").lower(), ())
+
+    def needs_realname(self, channel):
+        """True when a ban for this channel can only be decided with the user's real name."""
+        return any(b.real is not None or b.type == "regex" for bans in self._bans_for(channel) for b in bans)
+
+    def _once(self, key, seconds):
+        """False when the same thing was done less than `seconds` ago."""
+        now = time.monotonic()
+        if len(self._recent) > 2000:
+            self._recent = {k: t for k, t in self._recent.items() if now - t < 30}
+        if now - self._recent.get(key, -seconds) < seconds:
+            return False
+        self._recent[key] = now
+        return True
+
+    def user_joined(self, channel, nick):
+        self._recent.pop(("kick", channel.lower(), nick.lower()), None)
+
+    def mask_removed(self, channel, mask):
+        self._recent.pop(("ban", channel.lower(), mask.lower()), None)
+
+    def ban_and_kick(self, channel, nick, mode_mask, reason):
+        """Set the ban once for all users it covers, and kick this one."""
+        if self._once(("ban", channel.lower(), mode_mask.lower()), 15):
+            self.bot.sendLine(f"MODE {channel} +b {mode_mask}")
+        if self._once(("kick", channel.lower(), nick.lower()), 15):
+            self.bot.sendLine(f"KICK {channel} {nick} :Banned ({reason})")
+            return True
+        return False
 
     def start(self):
-        """Start the ban expiration manager."""
-        with self._lock:
-            if self._running:
-                logger.warning("Ban Expiration Manager already running")
-                return
-
-            self._running = True
-            # Find the next ban to expire and start monitoring
-            self._schedule_next_expiration()
+        """Start removing expired bans. Called after signing on, on the reactor thread."""
+        if self._running:
+            return
+        self._running = True
+        self._schedule(self.FIRST_RUN)  # by then the channels are joined and the bot has its op
 
     def stop(self):
-        """Stop the ban expiration manager (idempotent)."""
-        with self._lock:
-            if not self._running:
+        self._running = False
+        if self._timer and self._timer.active():
+            self._timer.cancel()
+        self._timer = None
+
+    def on_ban_added(self, ban_id, expires_at):
+        """A ban with a duration was stored."""
+        if self._running:
+            self._schedule(max(0, expires_at - time.time()))
+
+    def _schedule(self, delay):
+        """Run the next removal after `delay` seconds, unless one comes sooner."""
+        delay = min(max(delay, 1), 86400)
+        if self._timer and self._timer.active():
+            if self._timer.getTime() - reactor.seconds() <= delay:
                 return
+            self._timer.cancel()
+        self._timer = reactor.callLater(delay, self._remove_expired)
 
-            self._running = False
-
-            if self._timer_thread:
-                try:
-                    self._timer_thread.stop()
-                    # FIXED: Wait for thread to actually stop
-                    if self._timer_thread.is_alive():
-                        logger.debug("Waiting for timer thread to finish...")
-                        self._timer_thread.join(timeout=5.0)
-                        if self._timer_thread.is_alive():
-                            logger.warning("Timer thread did not stop gracefully within 5 seconds")
-                        else:
-                            logger.debug("Timer thread stopped successfully")
-                except Exception as e:
-                    logger.error(f"Error stopping timer thread: {e}", exc_info=True)
-                finally:
-                    self._timer_thread = None
-
-
-    def _get_next_expiring_ban(self):
-        """
-        Find the ban with the nearest expiration time.
-
-        Returns:
-            tuple: (ban_id, expires_at, table, channel) or None if no expiring bans
-        """
+    def _remove_expired(self):
+        self._timer = None
+        if not self._running:
+            return
         try:
             now = int(time.time())
-
-            # Query both local and global bans for the nearest expiration
-            query = """
-                    SELECT 'BANS_LOCAL' AS table_name, id, expires_at, channel
-                    FROM BANS_LOCAL
-                    WHERE botId = ? \
-                      AND expires_at IS NOT NULL \
-                      AND expires_at > ?
-                    UNION ALL
-                    SELECT 'BANS_GLOBAL' AS table_name, id, expires_at, NULL AS channel
-                    FROM BANS_GLOBAL
-                    WHERE botId = ? \
-                      AND expires_at IS NOT NULL \
-                      AND expires_at > ?
-                    ORDER BY expires_at ASC LIMIT 1 \
-                    """
-
-            result = self.sql.sqlite_select(query, (self.botId, now, self.botId, now))
-
-            if result:
-                row = result[0]
-                return (row[1], row[2], row[0], row[3])  # (id, expires_at, table, channel)
-
-            return None
-
+            for table, ban_id, channel, mask, ban_type, expires in self.sql.sqlite_get_expired_bans(self.botId, now):
+                self._expire_ban(table, ban_id, channel, mask, ban_type, now - expires)
+            upcoming = self.sql.sqlite_next_ban_expiration(self.botId, now)
+            waiting = self.sql.sqlite_get_expired_bans(self.botId, now)
+            delays = ([upcoming - now] if upcoming else []) + ([self.RETRY] if waiting else [])
+            if delays:
+                self._schedule(min(delays))
         except Exception as e:
-            logger.error(f"Error getting next expiring ban: {e}", exc_info=True)
-            return None
+            logger.error(f"Error removing expired bans: {e}", exc_info=True)
+            self._schedule(self.RETRY)
 
-    def _schedule_next_expiration(self):
-        """
-        Schedule a timer for the next ban expiration.
-        Cancels any existing timer and creates a new one.
-        """
-        with self._lock:
-            # Stop existing timer if any - FIXED VERSION
-            if self._timer_thread:
-                try:
-                    logger.debug("Stopping existing timer thread...")
-                    self._timer_thread.stop()
-
-                    # Wait for thread to actually finish
-                    if self._timer_thread.is_alive():
-                        self._timer_thread.join(timeout=2.0)
-
-                        if self._timer_thread.is_alive():
-                            logger.warning(
-                                f"Timer thread '{self._timer_thread.name}' did not stop within 2 seconds"
-                            )
-                        else:
-                            logger.debug("Timer thread stopped successfully")
-
-                except Exception as e:
-                    logger.error(f"Error stopping existing timer: {e}", exc_info=True)
-                finally:
-                    # Always clear the reference
-                    self._timer_thread = None
-
-            if not self._running:
-                return
-
-            # Get the next ban to expire
-            next_ban = self._get_next_expiring_ban()
-
-            if not next_ban:
-                logger.info("ℹ️ No bans with expiration times found")
-                self._next_expiration = None
-                return
-
-            ban_id, expires_at, table, channel = next_ban
-            self._next_expiration = next_ban
-
-            # Calculate delay until expiration
-            now = int(time.time())
-            delay = max(0, expires_at - now)
-
-            scope = f"channel {channel}" if channel else "global"
-            logger.info(f"⏰ Scheduled ban expiration: ID={ban_id} ({scope}) in {delay}s")
-
-            # Start timer thread
-            self._timer_thread = ThreadWorker(
-                target=lambda: self._expiration_timer_worker(ban_id, expires_at, table, channel),
-                name=f"ban_expiration_{ban_id}"
-            )
-            self._timer_thread.start()
-
-    def _expiration_timer_worker(self, ban_id, expires_at, table, channel):
-        """
-        Worker function that waits for a ban to expire and then removes it.
-
-        Args:
-            ban_id: ID of the ban to expire
-            expires_at: Unix timestamp when the ban expires
-            table: Table name ('BANS_LOCAL' or 'BANS_GLOBAL')
-            channel: Channel name (for local bans) or None (for global bans)
-        """
-        try:
-            # Wait until expiration time
-            now = int(time.time())
-            delay = expires_at - now
-
-            if delay > 0:
-                # FIXED: Use stop event for interruptible sleep
-                stop_event = get_event(f"ban_expiration_{ban_id}")
-                if stop_event.wait(timeout=delay):
-                    # Stop was requested
-                    logger.debug(f"Ban expiration timer for {ban_id} was stopped early")
-                    return
-
-            # Check if we should still proceed (bot might have stopped)
-            if not self._running:
-                return
-
-            # Expire the ban
-            self._expire_ban(ban_id, table, channel)
-
-            # Schedule the next expiration
-            self._schedule_next_expiration()
-
-        except Exception as e:
-            logger.error(f"Error in expiration timer worker: {e}", exc_info=True)
-            # Try to schedule next anyway
-            try:
-                self._schedule_next_expiration()
-            except Exception as inner_e:
-                logger.error(f"Failed to schedule next expiration after error: {inner_e}")
-
-    def _expire_ban(self, ban_id, table, channel):
-        """
-        Expire a ban by removing it from the database and IRC channel.
-
-        Args:
-            ban_id: ID of the ban to expire
-            table: Table name ('BANS_LOCAL' or 'BANS_GLOBAL')
-            channel: Channel name (for local bans) or None (for global bans)
-        """
-        try:
-            # Get ban details before removing
-            if table == 'BANS_LOCAL':
-                query = "SELECT ban_mask, ban_type, channel FROM BANS_LOCAL WHERE id = ?"
-                result = self.sql.sqlite_select(query, (ban_id,))
-
-                if not result:
-                    logger.warning(f"Ban ID {ban_id} not found in BANS_LOCAL")
-                    return
-
-                ban_mask, ban_type, ban_channel = result[0]
-
-                # Remove from database
-                self.sql.sqlite_remove_ban_by_id(ban_id, local=True)
-
-                # Remove from IRC channel if bot is in it
-                if ban_channel in self.bot.channels:
-                    try:
-                        # Get user info if available to construct proper unban mask
-                        mode_mask = _normalize_banmask_for_mode(ban_mask, None, None, ban_type)
-                        self.bot.sendLine(f"MODE {ban_channel} -b {mode_mask}")
-                        logger.info(f"🔓 Expired local ban ID={ban_id} in {ban_channel}: {ban_mask}")
-                    except Exception as e:
-                        logger.error(f"Failed to unban in IRC: {e}")
-
-            else:  # BANS_GLOBAL
-                query = "SELECT ban_mask, ban_type FROM BANS_GLOBAL WHERE id = ?"
-                result = self.sql.sqlite_select(query, (ban_id,))
-
-                if not result:
-                    logger.warning(f"Ban ID {ban_id} not found in BANS_GLOBAL")
-                    return
-
-                ban_mask, ban_type = result[0]
-
-                # Remove from database
-                self.sql.sqlite_remove_ban_by_id(ban_id, local=False)
-
-                # Remove from all channels the bot is in
-                for chan in self.bot.channels:
-                    try:
-                        mode_mask = _normalize_banmask_for_mode(ban_mask, None, None, ban_type)
-                        self.bot.sendLine(f"MODE {chan} -b {mode_mask}")
-                    except Exception as e:
-                        logger.error(f"Failed to unban in {chan}: {e}")
-
-                logger.info(f"🔓 Expired global ban ID={ban_id}: {ban_mask}")
-
-        except Exception as e:
-            logger.error(f"Error expiring ban {ban_id}: {e}", exc_info=True)
+    def _expire_ban(self, table, ban_id, channel, mask, ban_type, age):
+        """Remove one expired ban from the channels and from the database."""
+        channels = [channel] if channel else list(self.bot.channels)
+        if channel and channel in self.bot.channels and not self.bot._has_channel_op(channel) and age < 86400:
+            return  # tried again later: without op the ban would stay on the channel
+        if (ban_type or "mask").lower() != "regex":  # a regex was set as separate host masks
+            mode_mask = _normalize_banmask_for_mode(mask, None, None, ban_type)
+            for chan in channels:
+                if chan in self.bot.channels and self.bot._has_channel_op(chan):
+                    self.bot.sendLine(f"MODE {chan} -b {mode_mask}")
+        self.sql.sqlite_remove_ban_by_id(ban_id, local=(table == "BANS_LOCAL"))
+        logger.info(f"🔓 Expired ban ID={ban_id} ({channel or 'global'}): {mask}")
 
     def check_user_against_bans(self, channel, nick, ident, host, realname=None):
         """
@@ -302,151 +225,34 @@ class BanExpirationManager:
           - masca *!*@host:realname → se aplică doar dacă se potrivește și hostmask, și realname
         """
         try:
-            bans = self.sql.sqlite_get_active_bans_for_channel(self.botId, channel)
-            if not bans:
+            if not nick or nick.lower() == (self.bot.nickname or "").lower():
+                return False
+            global_bans, local_bans = self._bans_for(channel)
+            if not global_bans and not local_bans:
                 return False
 
-            nick = nick or "*"
             ident = ident or "*"
             host = host or "*"
-
-            # Construim formele posibile de hostmask pentru user
             ident_core = ident.lstrip("~") or "*"
+            forms = {f"{nick}!{i}@{host}" for i in (ident, ident_core, "~" + ident_core)}
+            text = " ".join(forms).lower()
+            now = time.time()
 
-            user_full_forms = set()
-            user_full_forms.add(f"{nick}!{ident}@{host}")  # exact cum e
-            user_full_forms.add(f"{nick}!{ident_core}@{host}")  # fără ~
-            user_full_forms.add(f"{nick}!~{ident_core}@{host}")  # cu ~
-
-            # scoatem eventualele duplicate
-            user_full_forms = {u for u in user_full_forms if u}
-
-            if realname:
-                user_full_real_forms = {u + ":" + realname for u in user_full_forms}
-            else:
-                user_full_real_forms = set()
-
-            for ban_row in bans:
-                scope = ban_row[0]  # 'GLOBAL' or 'LOCAL'
-                ban_id = ban_row[1]
-                ban_mask = ban_row[6]
-                ban_type = (ban_row[7] or "mask").lower()
-                reason = ban_row[9] or "no reason"
-                table = 'BANS_GLOBAL' if scope == 'GLOBAL' else 'BANS_LOCAL'
-
-                matched = False
-
-                # -----------------------------
-                # 1) REGEX BANS
-                # -----------------------------
-                if ban_type == "regex":
-                    try:
-                        rx = re.compile(ban_mask)
-                    except Exception as e:
-                        logger.error(f"Invalid regex in ban ID {ban_id}: {e}")
+            for bans in (global_bans, local_bans):
+                for ban in bans:
+                    if not ban.matches(text, forms, realname) or (ban.expires and ban.expires <= now):
                         continue
-
-                    # încercăm pe toate formele de user_full și user_full:realname
-                    for u in list(user_full_forms) + list(user_full_real_forms):
-                        if rx.search(u):
-                            matched = True
-                            break
-
-                    # fallback: și pe realname simplu
-                    if not matched and realname:
-                        if rx.search(realname):
-                            matched = True
-
-                # -----------------------------
-                # 2) MASK BANS CLASICE
-                # -----------------------------
-                else:
-                    mask = ban_mask or ""
-
-                    # Ban de forma host:realname
-                    if ":" in mask:
-                        host_part, real_part = mask.split(":", 1)
-
-                        rx_host = self._mask_to_regex(host_part)
-
-                        # host-ul trebuie să se potrivească pe cel puțin una din forme
-                        host_ok = any(rx_host.match(u) for u in user_full_forms)
-
-                        if host_ok:
-                            if not realname:
-                                # ban cere realname, dar noi nu-l știm încă -> nu aplicăm
-                                logger.debug(
-                                    f"[ban] ID={ban_id} on {channel}: host match pentru {nick}, "
-                                    f"dar realname nu e încă disponibil."
-                                )
-                            else:
-                                rx_real = self._mask_to_regex(real_part)
-                                if rx_real.match(realname):
-                                    matched = True
-                                    logger.info(
-                                        f"🎯 Ban matched host+realname for {nick} "
-                                        f"in {channel}, ban_id={ban_id}, mask={ban_mask}"
-                                    )
-
-                    # Ban doar pe hostmask (fără :realname)
-                    else:
-                        rx = self._mask_to_regex(mask)
-                        if any(rx.match(u) for u in user_full_forms):
-                            matched = True
-                            logger.info(
-                                f"🎯 Ban matched host-only for {nick} "
-                                f"in {channel}, ban_id={ban_id}, mask={ban_mask}"
-                            )
-
-                if not matched:
-                    continue
-
-                # Avem match → construim masca pentru MODE +b
-                try:
-                    mode_mask = _normalize_banmask_for_mode(ban_mask, ident, host, ban_type)
-                except TypeError:
-                    # fallback dacă funcția are semnătură veche
-                    mode_mask = _normalize_banmask_for_mode(ban_mask)
-
-                try:
-                    self.bot.sendLine(f"MODE {channel} +b {mode_mask}")
-                    self.bot.sendLine(f"KICK {channel} {nick} :Banned ({reason})")
-
-                    # marcăm banul ca aplicat (statistică)
-                    try:
-                        self.sql.sqlite_mark_ban_applied(table, ban_id)
-                    except Exception:
-                        pass
-
-                    scope_str = "global" if scope == 'GLOBAL' else f"local ({channel})"
-                    logger.info(
-                        f"🚫 Banned user {nick} in {channel} "
-                        f"(matched {scope_str} ban ID={ban_id}, mask={ban_mask})"
-                    )
+                    mode_mask = _normalize_banmask_for_mode(ban.mask, ident, host, ban.type)
+                    if self.ban_and_kick(channel, nick, mode_mask, ban.reason):
+                        logger.info(f"🚫 Banned user {nick} in {channel} "
+                                    f"({ban.table}, ban ID={ban.id}, mask={ban.mask})")
+                        self.sql.sqlite_mark_ban_applied(ban.table, ban.id)
                     return True
-
-                except Exception as e:
-                    logger.error(f"Error applying ban to {nick}: {e}")
-
             return False
 
         except Exception as e:
             logger.error(f"Error checking user against bans: {e}", exc_info=True)
             return False
-
-    def _mask_to_regex(self, mask):
-        """
-        Convert IRC wildcard mask to regex pattern.
-
-        Args:
-            mask: IRC wildcard mask (e.g., "*!*@*.example.com")
-
-        Returns:
-            re.Pattern: Compiled regex pattern
-        """
-        esc = re.escape(mask)
-        esc = esc.replace(r'\*', '.*').replace(r'\?', '.')
-        return re.compile(r'^' + esc + r'$')
 
     def check_channel_users_on_join(self, channel):
         """

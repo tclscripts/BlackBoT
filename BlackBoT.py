@@ -93,6 +93,8 @@ from twisted.internet import protocol, ssl, reactor
 from twisted.words.protocols import irc
 from collections import defaultdict, deque
 from twisted.internet.threads import deferToThread
+from twisted.internet.defer import Deferred, succeed
+from twisted.python.threadable import isInIOThread
 
 sys.path.append(os.path.join(os.path.dirname(__file__), 'core'))
 import core.environment_config as env
@@ -111,7 +113,8 @@ from core.cache_manager import (
 )
 from core.monitor_client import ensure_enrollment, send_heartbeat, send_monitor_offline
 from core.log import get_logger, install_excepthook, log_session_banner
-from core.ban_expiration_manager import BanExpirationManager
+from core.ban_expiration_manager import BanExpirationManager, strip_hops
+from core.send_queue import SendQueue, ACTION
 
 # ═══════════════════════════════════════════════════════════════════
 # Initialize Configuration System
@@ -228,13 +231,16 @@ class Bot(irc.IRCClient):
         self.thread_check_logged_users_started = False
         self.known_users = KnownUsersCache(maxlen=10000, ttl=12*3600)  # (channel, nick)
         self.who_lock = threading.RLock()
-        self.who_queue = {}
-        self.who_replies = {}
         self.user_cache = SmartTTLCache(
             maxlen=2000, ttl=6 * 3600, adaptive_ttl=True,
             background_cleanup=False, enable_stats=True
         )
         self.channel_op_state = {}
+        self.who_planned = set()  # channels with a WHO planned for a mass join
+        self.who_wanted = set()  # nicks in lower case that joined and whose real name is not known yet
+        self.who_waiting = {}  # nick in lower case -> [(Deferred, timeout call)]
+        self.send_queue = SendQueue(super().sendLine, reactor,
+                                    max_modes=lambda: self.supported.getFeature("MODES") or 3)
         self.pending_ban_checks = {}
         self.pending_ban_max_age = 3600
         self.pending_ban_max_per_channel = 200
@@ -880,7 +886,11 @@ class Bot(irc.IRCClient):
         :param channel: Canalul specific (pentru PART/KICK). None pentru QUIT (toate).
         :param is_quit: Dacă e True, șterge userul de peste tot (QUIT).
         """
+        if len(self.send_queue):
+            for chan in (self.channels if is_quit else [channel]):
+                self.send_queue.forget_kick(chan, nick)
         if is_quit:
+            self.who_wanted.discard(nick.lower())
             # Scoatem userul de peste tot
             self.channel_details = [
                 row for row in self.channel_details
@@ -1011,6 +1021,15 @@ class Bot(irc.IRCClient):
 
         self._join_channels()
 
+    def sendLine(self, line, priority=None):
+        """All lines to the server pass through the send queue; safe from any thread."""
+        if isinstance(line, bytes):
+            line = line.decode("utf-8", "replace")
+        if isInIOThread():
+            self.send_queue.put(line, priority)
+        else:
+            reactor.callFromThread(self.send_queue.put, line, priority)
+
     def lineReceived(self, line):
         try:
             line = line.decode("utf-8")
@@ -1021,6 +1040,9 @@ class Bot(irc.IRCClient):
     def connectionLost(self, reason):
         # shutdown stats system
         shutdown_stats_system()
+        self.send_queue.close()
+        for nick in list(self.who_waiting):
+            self._who_answer(nick, None)
 
         """Handle connection loss with proper cleanup order"""
         logger.info(f"🔌 Disconnected from IRC: {reason}.")
@@ -1189,40 +1211,6 @@ class Bot(irc.IRCClient):
                             self.ban_expiration_manager.check_channel_users_on_join(channel)
                         except Exception as e:
                             logger.error(f"ban_expiration_manager.check_channel_users_on_join error: {e}")
-                    else:
-                        if not hasattr(self, "_queue_pending_ban_check"):
-                            logger.info(f"ℹ️ No pending-ban queue helper, skipping queued bans for {channel}")
-                            return
-
-                        members = []
-                        for row in getattr(self, "channel_details", []):
-                            if not isinstance(row, (list, tuple)) or not row:
-                                continue
-                            if str(row[0]).lower() != channel.lower():
-                                continue
-
-                            n = row[1] if len(row) > 1 else None
-                            i = row[2] if len(row) > 2 else None
-                            h = row[3] if len(row) > 3 else None
-                            rn = row[5] if len(row) > 5 else None
-
-                            if n:
-                                members.append((n, i, h, rn))
-
-                        queued = 0
-                        for n, i, h, rn in members:
-                            self._queue_pending_ban_check(
-                                channel,
-                                n,
-                                i or "*",
-                                h or "*",
-                                rn,
-                            )
-                            queued += 1
-
-                        if queued:
-                            logger.info(f"🕓 No +o on {channel}, queued {queued} users for ban re-check once we get op.")
-
                 except Exception as e:
                     logger.error(f"delayed_ban_check error for {channel}: {e}", exc_info=True)
 
@@ -1234,6 +1222,14 @@ class Bot(irc.IRCClient):
             else:
                 # fallback dacă n-ai debounce
                 reactor.callLater(2.0, _delayed_ban_check)
+
+    def irc_JOIN(self, prefix, params):
+        """Twisted passes only the nick on; the ident and the host decide the bans."""
+        nick = prefix.split("!")[0]
+        if nick == self.nickname:
+            self.joined(params[0])
+        else:
+            self.userJoined(prefix, params[0])
 
     def userJoined(self, user, channel):
         # Parse user info
@@ -1255,79 +1251,33 @@ class Bot(irc.IRCClient):
         if nick == self.nickname:
             return
 
-        if not hasattr(self, 'ban_expiration_manager'):
-            return
+        # Known from now on; the WHO reply adds the real name and the account
+        if (channel, nick) not in self.known_users:
+            self.channel_details.append([channel, nick, ident, host, '', '', None])
+            self.known_users.add((channel, nick))
+            self.who_wanted.add(nick.lower())
 
-        # helper local: programează procesarea queue-ului în mod safe
-        def schedule_ban_processing(delay: float = 1.0):
-            # fără op n-are sens
-            if not self._has_channel_op(channel):
-                return
+        bans = self.ban_expiration_manager
+        bans.user_joined(channel, nick)
+        has_op = self._has_channel_op(channel)
+        if has_op and bans.check_user_against_bans(channel, nick, ident or "*", host or "*"):
+            return  # kicked
 
-            # debounce = batch pentru multe join-uri
-            self._debounce(
-                key=f"banq_process:{channel}",
-                delay=delay,
-                fn=self._process_pending_ban_checks_for_channel,
-                channel=channel
-            )
+        # Checked again when the bot gets op, or when WHO tells the real name
+        if not has_op or bans.needs_realname(channel):
+            self._queue_pending_ban_check(channel, nick, ident or "*", host or "*", None)
 
-        # ---------------------------------------------------------------------
-        # ETAPA 1: Fast Check (ident/host imediat)
-        # ---------------------------------------------------------------------
-        try:
-            self._queue_pending_ban_check(
-                channel,
-                nick,
-                ident or "*",
-                host or "*",
-                None,  # Realname necunoscut momentan
-            )
+        # Max 1 WHO / nick / channel every 20 s (rejoin spam). In a mass join, one for the whole channel.
+        if self._cooldown_ok(f"who:{channel}:{nick.lower()}", 20.0):
+            if len(self.send_queue) <= 5:
+                self.sendLine(f"WHO {nick}")
+            elif channel not in self.who_planned:
+                self.who_planned.add(channel)
+                self._call_later(3.0, self._who_channel, channel)
 
-            # ✅ NU procesa imediat, ci debounce (anti burst)
-            schedule_ban_processing(delay=1.0)
-
-        except Exception as e:
-            logger.error(f"[DEBUG] Error in immediate ban check: {e}")
-
-        # ---------------------------------------------------------------------
-        # ETAPA 2: WHO (realname) - încă o verificare, dar tot batch-uită
-        # ---------------------------------------------------------------------
-        if hasattr(self, "get_user_info_async"):
-
-            def on_who_result(info):
-                if not info:
-                    return  # Userul a ieșit sau eroare
-
-                realname = info.get('realname')
-                u_ident = info.get('ident') or ident
-                u_host = info.get('host') or host
-
-                try:
-                    self._queue_pending_ban_check(
-                        channel,
-                        nick,
-                        u_ident or "*",
-                        u_host or "*",
-                        realname
-                    )
-
-                    # ✅ tot debounce (dar puțin mai rapid după WHO)
-                    schedule_ban_processing(delay=0.5)
-
-                except Exception as e:
-                    logger.error(f"[DEBUG] Error in post-WHO ban check: {e}")
-
-            def on_who_err(fail):
-                pass
-
-            # ✅ Anti-flood și pentru WHO: max 1 request / nick / canal pe 20s
-            # (dacă cineva face rejoin spam)
-            who_key = f"who:{channel}:{nick.lower()}"
-            if self._cooldown_ok(who_key, 20.0):
-                d = self.get_user_info_async(nick, timeout=10)
-                d.addCallback(on_who_result)
-                d.addErrback(on_who_err)
+    def _who_channel(self, channel):
+        self.who_planned.discard(channel)
+        self.sendLine(f"WHO {channel}")
 
     def userLeft(self, user, channel):
         """
@@ -1733,23 +1683,12 @@ class Bot(irc.IRCClient):
                         data["nicks"].remove(n)
                         data["nicks"].add(newnick)
 
-        # 3. Verificare Banuri (Doar dacă nu e botul)
-        # [FIX ERROR]: Recalculăm affected_channels dacă lipsește
-        if not affected_channels:
-            affected_channels = []
-            # Deoarece irc_NICK a rulat deja, userul are deja numele NOU în listă
-            for row in self.channel_details:
-                if len(row) > 1 and row[1].lower() == new_lower:
-                    affected_channels.append(row[0])
-
-        if newnick.lower() != self.nickname.lower() and hasattr(self, 'ban_expiration_manager'):
-            for chan in affected_channels:
-                try:
-                    self._queue_pending_ban_check(chan, newnick, "*", "*", None)
-                    if self._has_channel_op(chan):
-                        self._process_pending_ban_checks_for_channel(chan)
-                except:
-                    pass
+        # 3. The new nick can match a ban
+        if new_lower != self.nickname.lower():
+            for row in list(self.channel_details):
+                if row[1].lower() == new_lower and self._has_channel_op(row[0]):
+                    self.ban_expiration_manager.check_user_against_bans(
+                        row[0], newnick, row[2] or "*", row[3] or "*", row[5] or None)
 
     # add channel to pending list
     def addChannelToPendingList(self, channel, reason):
@@ -1955,51 +1894,32 @@ class Bot(irc.IRCClient):
         Returnează un Deferred care va conține info despre user (nick, ident, host, realname).
         NU blochează botul.
         """
-        # 1. Verificăm mai întâi cache-ul local (channel_details) pentru viteză
-        # Dacă userul e deja cunoscut, returnăm direct rezultatul (fără thread)
-        from twisted.internet.defer import succeed
-
-        # Căutăm în listele de canale
+        # Already known from a channel
+        nick_l = nick.lower()
         for row in self.channel_details:
-            # row format: [channel, nick, ident, host, role, realname]
-            if len(row) > 5 and row[1].lower() == nick.lower():
-                # Am găsit userul în cache!
-                user_data = {
-                    'nick': row[1],
-                    'ident': row[2],
-                    'host': row[3],
-                    'realname': row[5]
-                }
-                return succeed(user_data)
+            if len(row) > 5 and row[5] and row[1].lower() == nick_l:
+                return succeed({'nick': row[1], 'ident': row[2], 'host': row[3], 'realname': row[5]})
 
-        # 2. Dacă nu e în cache, pornim un thread pentru WHO
-        return deferToThread(self._thread_wait_for_who, nick, timeout)
+        answer = Deferred()
+        waiting = self.who_waiting.setdefault(nick_l, [])
+        waiting.append((answer, reactor.callLater(timeout, self._who_timeout, nick_l, answer)))
+        if len(waiting) == 1:
+            self.sendLine(f"WHO {nick}", priority=ACTION)  # somebody waits for the answer
+        return answer
 
-    def _thread_wait_for_who(self, nick, timeout):
-        """
-        Această funcție rulează într-un thread separat.
-        Aici avem voie să folosim time.sleep!
-        """
-        import time
+    def _who_answer(self, nick, info):
+        for answer, timeout in self.who_waiting.pop(nick.lower(), ()):
+            if timeout.active():
+                timeout.cancel()
+            answer.callback(info)
 
-        # Curățăm variabila temporară unde stocăm rezultatul (trebuie definită în __init__ sau gestionată aici)
-        self._temp_who_result = None
-
-        # Trimitem comanda WHO în thread-ul principal (thread-safe)
-        reactor.callFromThread(self.sendLine, f"WHO {nick}")
-
-        start_time = time.time()
-        while time.time() - start_time < timeout:
-            # Așteptăm ca serverul să răspundă și parserul să populeze _temp_who_result
-            # (Trebuie să modifici irc_RPL_WHOREPLY să pună datele aici)
-
-            if hasattr(self, '_temp_who_result') and self._temp_who_result:
-                if self._temp_who_result['nick'].lower() == nick.lower():
-                    return self._temp_who_result
-
-            time.sleep(0.1)  # Aici e OK să dormim, suntem în thread secundar
-
-        return None  # Timeout
+    def _who_timeout(self, nick_l, answer):
+        waiting = [w for w in self.who_waiting.get(nick_l, ()) if w[0] is not answer]
+        if waiting:
+            self.who_waiting[nick_l] = waiting
+        else:
+            self.who_waiting.pop(nick_l, None)
+        answer.callback(None)
 
     def whois_sync(self, nick, timeout=5):
         """
@@ -2503,6 +2423,13 @@ class Bot(irc.IRCClient):
                     self.send_message(nick, f"⚠️ Bad DCC offer: {e}")
                     return
 
+        if command == "RPL_ENDOFWHO":
+            if len(params) > 1:
+                self._who_answer(params[1], None)  # no reply came: not online
+                if params[1] in self.channels and self._has_channel_op(params[1]):
+                    self._process_pending_ban_checks_for_channel(params[1])
+            return
+
         if command == "RPL_WHOREPLY":
             try:
                 if len(params) < 8:
@@ -2513,7 +2440,7 @@ class Bot(irc.IRCClient):
                 whost = params[3]
                 wnickname = params[5]
                 wstatus = params[6]
-                wrealname = params[7]
+                wrealname = strip_hops(params[7])  # "0 John Smith"
 
                 host = f"{wnickname}!{wident}@{whost}"
                 lhost = self.get_hostname(wnickname, f"{wident}@{whost}", 0)
@@ -2536,7 +2463,8 @@ class Bot(irc.IRCClient):
                     userId = info[0] if info else None
                     self.user_cache.set(key, userId)
 
-                if (wchannel, wnickname) not in self.known_users:
+                # a user found by nick can be on a channel without the bot
+                if wchannel in self.channels and (wchannel, wnickname) not in self.known_users:
                     self.channel_details.append([
                         wchannel, wnickname, wident, whost, privileges, wrealname, userId
                     ])
@@ -2544,6 +2472,16 @@ class Bot(irc.IRCClient):
 
                 if wnickname == self.nickname:
                     return
+
+                if wnickname.lower() in self.who_wanted:
+                    self.who_wanted.discard(wnickname.lower())
+                    for row in self.channel_details:
+                        if row[1] == wnickname:
+                            row[2], row[3], row[5], row[6] = wident, whost, wrealname, userId
+                for chan in list(self.pending_ban_checks):
+                    self._check_pending_ban(chan, wnickname, wident, whost, wrealname)
+                self._who_answer(wnickname, {"nick": wnickname, "ident": wident, "host": whost,
+                                             "realname": wrealname, "channel": wchannel, "status": wstatus})
 
                 if userId and not self.is_logged_in(userId, lhost):
                     stored_hash = self.sql.sqlite_get_user_password(userId)
@@ -2569,67 +2507,6 @@ class Bot(irc.IRCClient):
                 else:
                     if userId and self.is_logged_in(userId, lhost):
                         self.logged_in_users[userId].setdefault("nicks", set()).add(wnickname)
-
-                # -----------------------------------------------------------
-                # 3) Integrare cu Async WHO System (MODIFICAT)
-                # -----------------------------------------------------------
-                try:
-                    # A. Salvăm datele în variabila pe care o monitorizează thread-ul nou
-                    # Aceasta permite funcției get_user_info_async să primească răspunsul
-                    self._temp_who_result = {
-                        "nick": wnickname,
-                        "ident": wident,
-                        "host": whost,
-                        "realname": wrealname,
-                        "channel": wchannel,
-                        "status": wstatus,
-                    }
-
-                    # B. Păstrăm logica veche (Legacy) pentru compatibilitate
-                    # Dacă alte module încă folosesc who_queue, să nu le stricăm
-                    nick_l = (wnickname or "").lower()
-                    if hasattr(self, "who_queue") and hasattr(self, "who_replies"):
-                        if nick_l in self.who_queue:
-                            self.who_replies[nick_l] = self._temp_who_result
-                except Exception:
-                    pass
-                # -----------------------------------------------------------
-
-                # 4) Integrare cu pending_ban_checks:
-                #    - completăm ident/host/realname din WHO
-                #    - dacă avem deja +o pe canal, verificăm acum banurile pentru userul ăsta
-                if hasattr(self, 'ban_expiration_manager') and hasattr(self, 'pending_ban_checks'):
-                    pending_users = self.pending_ban_checks.get(wchannel, {})
-                    if pending_users:
-                        nick_l = (wnickname or "").lower()
-                        data = pending_users.get(nick_l)
-                        if data:
-                            # actualizează datele din WHO
-                            data["ident"] = wident or data.get("ident") or "*"
-                            data["host"] = whost or data.get("host") or "*"
-                            if wrealname:
-                                data["realname"] = wrealname
-
-                            has_op = False
-                            try:
-                                has_op = self._has_channel_op(wchannel)
-                            except Exception:
-                                has_op = False
-
-                            if has_op:
-                                try:
-                                    self.ban_expiration_manager.check_user_against_bans(
-                                        wchannel,
-                                        data.get("nick") or wnickname,
-                                        data.get("ident") or "*",
-                                        data.get("host") or "*",
-                                        data.get("realname") or None,
-                                    )
-                                    pending_users.pop(nick_l, None)
-                                    logger.info(f"🔄 Re-checked ban for {wnickname} after WHO completion")
-                                except Exception as e:
-                                    if hasattr(self, 'logger'):
-                                        self.logger.error(f"Re-check ban failed for {wnickname}: {e}")
 
             except Exception as e:
                 if hasattr(self, "logger"):
@@ -3876,7 +3753,8 @@ class Bot(irc.IRCClient):
             return
 
         now = time.time()
-        self._prune_pending_ban_checks()
+        if self._cooldown_ok("prune_pending_bans", 30):
+            self._prune_pending_ban_checks()
 
         chan_dict = self.pending_ban_checks.setdefault(channel, {})
         if len(chan_dict) >= self.pending_ban_max_per_channel:
@@ -3900,56 +3778,29 @@ class Bot(irc.IRCClient):
             "ts": now,
         }
 
-    def _process_pending_ban_checks_for_channel(self, channel: str, max_per_batch: int = 50):
-        if not hasattr(self, "ban_expiration_manager"):
+    def _check_pending_ban(self, channel, nick, ident, host, realname):
+        """WHO answered: decide a ban that had to wait for the real name or for the op."""
+        waiting = self.pending_ban_checks.get(channel)
+        if not waiting or nick.lower() not in waiting:
             return
-
-        chan_dict = self.pending_ban_checks.get(channel)
-        if not chan_dict:
+        if not self._has_channel_op(channel):
+            waiting[nick.lower()].update(ident=ident, host=host, realname=realname)
             return
+        waiting.pop(nick.lower(), None)
+        self.ban_expiration_manager.check_user_against_bans(channel, nick, ident, host, realname)
 
-        import time
-        now = time.time()
-        to_delete = []
-        count = 0
-
-        # sortăm după ts ca să luăm pe cei mai vechi întâi
-        for nick_l, data in sorted(chan_dict.items(), key=lambda kv: kv[1].get("ts", 0)):
-            # 1. Verificăm expirarea
-            if now - data.get("ts", now) > self.pending_ban_max_age:
-                to_delete.append(nick_l)
-                continue
-
-            if count >= max_per_batch:
-                break
-
-            nick = data["nick"]
-
-            if nick == self.nickname:
-                to_delete.append(nick_l)
-                continue
-
-            ident = data.get("ident") or "*"
-            host = data.get("host") or "*"
-            realname = data.get("realname") or None
-
-            try:
+    def _process_pending_ban_checks_for_channel(self, channel: str):
+        """The bot has op: check everybody on the channel and those who wait for a check."""
+        bans = self.ban_expiration_manager
+        bans.check_channel_users_on_join(channel)
+        needs_realname = bans.needs_realname(channel)
+        waiting = self.pending_ban_checks.pop(channel, None) or {}
+        for nick_l, data in waiting.items():
+            if time.time() - data["ts"] <= self.pending_ban_max_age:
+                if needs_realname and not data["realname"]:
+                    self.pending_ban_checks.setdefault(channel, {})[nick_l] = data  # until WHO answers
                 self.ban_expiration_manager.check_user_against_bans(
-                    channel, nick, ident, host, realname
-                )
-            except Exception as e:
-                if hasattr(self, 'logger'):
-                    self.logger.error(f"pending ban check failed for {nick} on {channel}: {e}")
-
-            to_delete.append(nick_l)
-            count += 1
-
-        # Curățăm userii procesați
-        for nick_l in to_delete:
-            chan_dict.pop(nick_l, None)
-
-        if not chan_dict:
-            self.pending_ban_checks.pop(channel, None)
+                    channel, data["nick"], data["ident"], data["host"], data["realname"] or None)
 
     def _on_self_op_mode(self, channel: str, is_set: bool):
         """
@@ -4061,6 +3912,7 @@ class Bot(irc.IRCClient):
                         if not any((x.get("mask") or "").lower() == pl for x in bans):
                             bans.append({"mask": param, "setter": "unknown", "timestamp": None})
                     else:
+                        self.ban_expiration_manager.mask_removed(channel, param)
                         self.channel_info[channel]["bans"] = [x for x in bans if (x.get("mask") or "").lower() != pl]
 
                 # 3. Moduri canal simple (+nt, etc)

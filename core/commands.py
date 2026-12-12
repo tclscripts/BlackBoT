@@ -1,4 +1,5 @@
 import time
+from core.ban_expiration_manager import strip_hops
 from core import Variables as v
 import threading
 import os
@@ -71,7 +72,7 @@ def cmd_unban(self, channel, feedback, nick, host, msg):
                 return False
             if ":" in ban_mask:
                 req_real = ban_mask.split(":", 1)[1]
-                if not fnmatchcase((u_real or "").lower(), req_real.lower()):
+                if not any(fnmatchcase((u_real or "").lower(), r.lower()) for r in (req_real, strip_hops(req_real))):
                     return False
             return True
 
@@ -354,7 +355,7 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
     def _mask_to_re(mask: str):
         esc = re.escape(mask)
         esc = esc.replace(r'\*', '.*').replace(r'\?', '.')
-        return re.compile(r'^' + esc + r'$')
+        return re.compile(r'^' + esc + r'$', re.IGNORECASE)
 
     def _normalize_banmask_for_mode(ban_mask: str, member: dict | None):
         if ':' in ban_mask and ('!' in ban_mask or '@' in ban_mask):
@@ -526,8 +527,7 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
                 # MODE +b
                 mode_mask = _normalize_banmask_for_mode(ban_mask, m)
                 if has_op:
-                    self.sendLine(f"MODE {channel} +b {mode_mask}")
-                    self.sendLine(f"KICK {channel} {m['nick']} :Banned ({reason or 'no reason'})")
+                    self.ban_expiration_manager.ban_and_kick(channel, m['nick'], mode_mask, reason or 'no reason')
                     applied += 1
                 else:
                     if hasattr(self, "_queue_pending_ban_check"):

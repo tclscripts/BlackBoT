@@ -16,6 +16,7 @@ class SQL:
         self._pool_size = pool_size
         self._connection_pool = Queue(maxsize=pool_size)
         self._pool_lock = threading.Lock()
+        self.bans_version = 0  # grows with every change of the stored bans
 
         # Initialize connection pool
         try:
@@ -301,6 +302,7 @@ class SQL:
                 )
 
             self.sqlite3_update(update_sql, update_params)
+            self.bans_version += 1
             return ban_id  # întoarcem ID-ul existent (actualizat)
 
         # 3) Dacă NU există → INSERT normal
@@ -344,14 +346,18 @@ class SQL:
                 expires,
             )
 
-        return self.sqlite3_insert(insert_sql, insert_params)
+        ban_id = self.sqlite3_insert(insert_sql, insert_params)
+        self.bans_version += 1
+        return ban_id
 
     def sqlite_remove_ban_by_id(self, ban_id, local=True):
         if local:
             sql = "DELETE FROM BANS_LOCAL WHERE id = ?"
         else:
             sql = "DELETE FROM BANS_GLOBAL WHERE id = ?"
-        return self.sqlite3_update(sql, (ban_id,))
+        result = self.sqlite3_update(sql, (ban_id,))
+        self.bans_version += 1
+        return result
 
     def sqlite_find_bans(self, botId, channel=None, include_expired=False):
         params = [botId]
@@ -372,19 +378,32 @@ class SQL:
 
         return self.sqlite_select(sql, tuple(params))
 
-    def sqlite_get_active_bans_for_channel(self, botId, channel):
+    def sqlite_get_active_bans(self, botId):
+        """Global bans and the bans of every channel, in this order."""
         now = int(time.time())
-        sql = (
-            "SELECT 'GLOBAL' AS scope, id, botId, NULL AS channel, setter_userId, setter_nick, "
-            "ban_mask, ban_type, sticky, reason, created_at, duration_seconds, expires_at, last_action_at, times_applied "
-            "FROM BANS_GLOBAL WHERE botId = ? AND (expires_at IS NULL OR expires_at > ?)"
-            " UNION ALL "
-            "SELECT 'LOCAL' AS scope, id, botId, channel, setter_userId, setter_nick, "
-            "ban_mask, ban_type, sticky, reason, created_at, duration_seconds, expires_at, last_action_at, times_applied "
-            "FROM BANS_LOCAL WHERE botId = ? AND channel = ? AND (expires_at IS NULL OR expires_at > ?)"
-        )
-        params = (botId, now, botId, channel, now)
-        return self.sqlite_select(sql, params)
+        columns = ("setter_userId, setter_nick, ban_mask, ban_type, sticky, reason, created_at, "
+                   "duration_seconds, expires_at, last_action_at, times_applied")
+        sql = (f"SELECT 'GLOBAL', id, botId, NULL, {columns} FROM BANS_GLOBAL "
+               "WHERE botId = ? AND (expires_at IS NULL OR expires_at > ?) UNION ALL "
+               f"SELECT 'LOCAL', id, botId, channel, {columns} FROM BANS_LOCAL "
+               "WHERE botId = ? AND (expires_at IS NULL OR expires_at > ?)")
+        return self.sqlite_select(sql, (botId, now, botId, now))
+
+    def sqlite_get_active_bans_for_channel(self, botId, channel):
+        return [row for row in self.sqlite_get_active_bans(botId)
+                if row[3] is None or row[3].lower() == (channel or "").lower()]
+
+    def sqlite_get_expired_bans(self, botId, now):
+        sql = ("SELECT 'BANS_LOCAL', id, channel, ban_mask, ban_type, expires_at FROM BANS_LOCAL "
+               "WHERE botId = ? AND expires_at <= ? UNION ALL "
+               "SELECT 'BANS_GLOBAL', id, NULL, ban_mask, ban_type, expires_at FROM BANS_GLOBAL "
+               "WHERE botId = ? AND expires_at <= ?")
+        return self.sqlite_select(sql, (botId, now, botId, now))
+
+    def sqlite_next_ban_expiration(self, botId, now):
+        sql = ("SELECT MIN(e) FROM (SELECT MIN(expires_at) AS e FROM BANS_LOCAL WHERE botId = ? AND expires_at > ? "
+               "UNION ALL SELECT MIN(expires_at) FROM BANS_GLOBAL WHERE botId = ? AND expires_at > ?)")
+        return self.sqlite_select(sql, (botId, now, botId, now))[0][0]
 
     def sqlite_mark_ban_applied(self, table, ban_id):
         """
@@ -400,6 +419,7 @@ class SQL:
         sql2 = "DELETE FROM BANS_GLOBAL WHERE botId = ? AND expires_at IS NOT NULL AND expires_at <= ?"
         self.sqlite3_update(sql1, (botId, now))
         self.sqlite3_update(sql2, (botId, now))
+        self.bans_version += 1
 
     def sqlite_has_active_ignores(self, botId):
         now = int(time.time())
