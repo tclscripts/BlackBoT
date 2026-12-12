@@ -321,7 +321,7 @@ def _cmd_stats_privacy(self, channel, feedback, nick, host, args):
         query = """
             SELECT stats_enabled, public_stats, anonymize_hosts, exclude_bots
             FROM STATS_PRIVACY
-            WHERE botId = ? AND channel = ?
+            WHERE botId = ? AND channel = ? COLLATE NOCASE
         """
         
         result = self.sql.sqlite_select(query, (self.botId, channel))
@@ -364,12 +364,12 @@ def _cmd_stats_privacy(self, channel, feedback, nick, host, args):
     
     # Update DB
     # Check if settings exist
-    check_query = "SELECT id FROM STATS_PRIVACY WHERE botId = ? AND channel = ?"
+    check_query = "SELECT id FROM STATS_PRIVACY WHERE botId = ? AND channel = ? COLLATE NOCASE"
     existing = self.sql.sqlite_select(check_query, (self.botId, channel))
     
     if existing:
         # UPDATE
-        update_sql = f"UPDATE STATS_PRIVACY SET {option} = ? WHERE botId = ? AND channel = ?"
+        update_sql = f"UPDATE STATS_PRIVACY SET {option} = ? WHERE botId = ? AND channel = ? COLLATE NOCASE"
         self.sql.sqlite3_update(update_sql, (int_value, self.botId, channel))
     else:
         # INSERT with default values

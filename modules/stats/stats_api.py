@@ -20,7 +20,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List, Tuple
 
-from fastapi import FastAPI, HTTPException, Path, Query
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from modules.stats.stats_user_analytics import get_analytics
@@ -31,7 +31,17 @@ import threading
 
 
 
-app = FastAPI(title="IRC Stats UI", version="1.0.0")
+def _require_public_channel(request: Request):
+    """Runs before every route, so any page with a {channel} in its path honours public_stats."""
+    channel = request.path_params.get("channel")
+    if channel is None:
+        return
+    _require_sql()
+    if _ensure_channel_hash(channel).lower() in _private_channels(_get_bot_id()):
+        raise HTTPException(status_code=403, detail="Stats for this channel are not public")
+
+
+app = FastAPI(title="IRC Stats UI", version="1.0.0", dependencies=[Depends(_require_public_channel)])
 
 app.add_middleware(
     CORSMiddleware,
@@ -112,6 +122,15 @@ def _safe_str(x, default="") -> str:
 def _get_bot_id() -> int:
     return int(DEFAULT_BOT_ID or 1)
 
+
+def _private_channels(bot_id: int) -> set:
+    """Channels with public_stats off, in lower case (IRC channel names ignore case)."""
+    rows = sql.sqlite_select(
+        "SELECT channel FROM STATS_PRIVACY WHERE botId = ? AND public_stats = 0", (bot_id,)
+    )
+    return {str(r[0]).lower() for r in rows}
+
+
 def _request_channel_modes_refresh(channel: str):
     """
     Cere MODE #chan ca să umple cache-ul botului.
@@ -167,6 +186,7 @@ def _query_channels(bot_id: int) -> List[Dict[str, Any]]:
     """
     Sidebar channels.
     - ascunde canalele +s (secret)
+    - ascunde canalele cu public_stats oprit
     - dacă modurile nu sunt încă disponibile, ascunde canalul și cere refresh MODE #chan
       (privacy-first)
     """
@@ -178,6 +198,7 @@ def _query_channels(bot_id: int) -> List[Dict[str, Any]]:
         ORDER BY last_event_ts DESC
     """
     rows = sql.sqlite_select(q, (bot_id,))
+    private = _private_channels(bot_id)
     out = []
 
     bot = BOT_INSTANCE
@@ -186,7 +207,7 @@ def _query_channels(bot_id: int) -> List[Dict[str, Any]]:
         if not ch:
             continue
         channel = str(ch)
-        if not channel.startswith("#"):
+        if not channel.startswith("#") or channel.lower() in private:
             continue
 
         if bot and not _bot_is_on_channel(bot, channel):
