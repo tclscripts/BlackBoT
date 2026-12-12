@@ -1400,7 +1400,7 @@ def cmd_update(self, channel, feedback, nick, host, msg):
         if not remote_version:
             self.send_message(feedback, "❌ Unable to fetch remote version.")
             return
-        if remote_version != local_version:
+        if update.is_newer(remote_version, local_version):
             self.send_message(feedback, f"🔄 Update available: {remote_version} (current: {local_version})")
         else:
             self.send_message(feedback, f"✅ Already up to date (version {local_version})")
@@ -1413,13 +1413,21 @@ def cmd_update(self, channel, feedback, nick, host, msg):
             self.send_message(feedback, "❌ Unable to fetch remote version, update aborted.")
             return
 
-        if remote_version == local_version:
+        if not update.is_newer(remote_version, local_version):
             self.send_message(feedback, f"✅ Already up to date (version {local_version}). No update needed.")
             return
 
         # altfel pornește efectiv update-ul
         self.send_message(feedback, f"🔁 Starting update → {remote_version} (current: {local_version}) ...")
-        ThreadWorker(target=lambda: update.update_from_github(self, feedback), name="manual_update").start()
+
+        def _run_update():
+            from twisted.internet import reactor
+            if update.update_from_github(self, feedback):
+                reactor.callFromThread(self.restart, "✨ Updating... Be right back with fresh powers!", True)
+            else:
+                reactor.callFromThread(self.send_message, feedback, "❌ Update failed, see the log. Nothing was restarted.")
+
+        ThreadWorker(target=_run_update, name="manual_update").start()
         return
 
     else:

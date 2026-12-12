@@ -13,3 +13,6 @@ instances.json
 settings.py
 cred.json
 logs/
+.pip.lock
+core.new/
+core.old/

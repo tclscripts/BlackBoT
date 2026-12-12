@@ -29,6 +29,12 @@ def read_local_version():
     logger.debug("No local VERSION file, defaulting to 0.0.0")
     return "0.0.0"
 
+def is_newer(candidate, current):
+    """Compare versions as numbers, so 1.0.100 is newer than 1.0.99."""
+    def numbers(version):
+        return [int(n) for n in re.findall(r"\d+", version or "")]
+    return numbers(candidate) > numbers(current)
+
 def fetch_remote_version():
     import requests
     url = f"{GITHUB_REPO}/raw/{BRANCH}/{VERSION_FILE}"
@@ -174,11 +180,24 @@ def _choose_extracted_root(tmpdir: Path) -> Path:
     raise RuntimeError("Zip extracted but no directory found.")
 
 def _replace_dir(src_dir: Path, dst_dir: Path):
-    if dst_dir.exists():
-        logger.debug(f"Removing old directory: {dst_dir}")
-        shutil.rmtree(dst_dir)
+    # Copy first and swap at the end: a full disk must not leave the bot without core/
     logger.debug(f"Copying new directory {src_dir} -> {dst_dir}")
-    shutil.copytree(src_dir, dst_dir)
+    new_dir, old_dir = dst_dir.with_name(dst_dir.name + ".new"), dst_dir.with_name(dst_dir.name + ".old")
+    for leftover in (new_dir, old_dir):
+        shutil.rmtree(leftover, ignore_errors=True)
+    shutil.copytree(src_dir, new_dir)
+    if dst_dir.exists():
+        os.rename(dst_dir, old_dir)
+    os.rename(new_dir, dst_dir)
+    shutil.rmtree(old_dir, ignore_errors=True)
+
+def _check_archive(extracted_dir: Path, expected_version: str):
+    """Refuse a broken or outdated download before any file is replaced."""
+    found = (extracted_dir / VERSION_FILE).read_text(encoding="utf-8").strip()
+    if found != expected_version:
+        raise RuntimeError(f"archive has version {found}, expected {expected_version}; will retry later")
+    for path in extracted_dir.rglob("*.py"):
+        compile(path.read_bytes(), str(path), "exec")
 
 def _project_root() -> Path:
     return Path(__file__).resolve().parent.parent
@@ -191,6 +210,7 @@ def _copy_file_atomic(src: Path, dst: Path):
     logger.debug(f"Copied {src} -> {dst}")
 
 def update_from_github(self, feedback):
+    """Replace the bot's files. True means done: the caller restarts with from_autoupdate=True."""
     import requests
 
     local_version = read_local_version()
@@ -198,10 +218,10 @@ def update_from_github(self, feedback):
 
     if not remote_version:
         logger.warning("Remote VERSION not available, aborting update.")
-        return
-    if remote_version == local_version:
+        return False
+    if not is_newer(remote_version, local_version):
         logger.debug(f"Already up to date: {local_version}")
-        return
+        return False
 
     logger.debug(f"Update available: {remote_version} (current {local_version})")
     zip_url = f"{GITHUB_REPO}/archive/refs/heads/{BRANCH}.zip"
@@ -222,6 +242,7 @@ def update_from_github(self, feedback):
                 zip_ref.extractall(tmpdir)
 
             extracted_dir = _choose_extracted_root(tmpdir)
+            _check_archive(extracted_dir, remote_version)
             project_root = _project_root()
             logger.debug(f"Extracted to {extracted_dir}, project root is {project_root}")
 
@@ -257,7 +278,8 @@ def update_from_github(self, feedback):
                         merged = merge_settings(old_settings, new_content)
                         with open(local_settings, "w", encoding="utf-8") as f:
                             f.write(merged)
-                    elif file == "update.zip":
+                    elif file == "update.zip" or src == extracted_dir / VERSION_FILE:
+                        # VERSION goes last: written early, a failed update would look finished
                         continue
                     else:
                         logger.debug(f"Copying {src.relative_to(extracted_dir)}")
@@ -271,9 +293,9 @@ def update_from_github(self, feedback):
                 config_updater.update_all_instance_configs()
             except Exception as e_cfg:
                 logger.warning(f"Config sync failed (non-critical): {e_cfg}")
-            logger.debug("Update complete, restarting now…")
-            from twisted.internet import reactor
-            reactor.callFromThread(lambda: reactor.callLater(2, self.restart, "✨ Updating... Be right back with fresh powers!"))
+            logger.debug("Update complete")
+            return True
     except Exception as e:
         import traceback
         logger.error(f"Update failed: {e}\n{traceback.format_exc()}")
+        return False

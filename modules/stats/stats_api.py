@@ -51,7 +51,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Injectate de StatsAPIServerThread
+# Injectate de StatsAPIServer (stats_api_threaded)
 sql = None
 DEFAULT_BOT_ID: Optional[int] = None
 BOT_INSTANCE = None

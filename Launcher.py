@@ -20,7 +20,7 @@ MIN_PYTHON = (3, 10)
 STOP_TIMEOUT = 25  # a clean shutdown takes about 10 seconds
 REQUIRED_MODULES = {  # import name -> package name
     "twisted": "twisted", "OpenSSL": "pyopenssl", "service_identity": "service_identity",
-    "psutil": "psutil", "scapy": "scapy", "bcrypt": "bcrypt", "watchdog": "watchdog",
+    "psutil": "psutil", "bcrypt": "bcrypt", "bs4": "beautifulsoup4", "yt_dlp": "yt-dlp",
     "requests": "requests", "yaml": "pyyaml", "fastapi": "fastapi", "uvicorn": "uvicorn",
     "pydantic": "pydantic",
 }
@@ -139,10 +139,10 @@ class Launcher:
             return False
         say_ok(f"Environment: {self.venv_dir.name}")
 
-        say("Installing missing packages. The first time this can take a few minutes.")
+        say("Installing packages. The first time this can take a few minutes.")
         from core.deps import ensure_packages
         done, details = ensure_packages(requirements_file=str(self.requirements),
-                                        python_exec=str(self.python), cwd=str(BASE_DIR))
+                                        python_exec=str(self.python), cwd=str(BASE_DIR), upgrade=True)
         if details["newly_installed"]:
             say_ok(f"Installed {len(details['newly_installed'])}: {', '.join(details['newly_installed'])}")
         if not done:

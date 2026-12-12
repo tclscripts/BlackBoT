@@ -438,7 +438,6 @@ class StatsManager:
 
         if self.api_worker:
             try:
-                # SupervisedAPIServer are stop(); thread legacy are stop()
                 if hasattr(self.api_worker, "stop"):
                     self.api_worker.stop()
                 logger.info("✓ API server stop requested")

@@ -160,6 +160,9 @@ def _load_version():
         return "unknown"
 
 
+_restarting = False
+
+
 class Bot(irc.IRCClient):
     def __init__(self, nickname, realname):
         try:
@@ -3183,6 +3186,11 @@ class Bot(irc.IRCClient):
         from pathlib import Path
         from twisted.internet import reactor
 
+        global _restarting
+        if _restarting:  # the auto-update worker asks again until this process ends
+            return
+        _restarting = True
+
         logger.info(f"🔄 RESTART command received: {reason}")
 
         try:
@@ -3934,17 +3942,18 @@ class Bot(irc.IRCClient):
                 startup_version = self.version
                 disk_version = update.read_local_version()
                 remote_version = update.fetch_remote_version()
-                if disk_version > startup_version:
+                if update.is_newer(disk_version, startup_version):
                     logger.info(
                         f"📄 Another instance updated {startup_version} → {disk_version}. Restarting to load new code...")
-                    self.restart("📄 Loading updated code from disk", from_autoupdate=True)
+                    reactor.callFromThread(self.restart, "📄 Loading updated code from disk", True)
                     break
 
-                if remote_version and remote_version > disk_version:
+                if remote_version and update.is_newer(remote_version, disk_version):
                     logger.info(f"🔄 Update found → {remote_version} > {disk_version}")
-                    update.update_from_github(self, "Auto-update")
-                    self.restart("🔄 Auto-updated", from_autoupdate=True)
-                    break
+                    # After a failed update keep running and try again at the next check
+                    if update.update_from_github(self, "Auto-update"):
+                        reactor.callFromThread(self.restart, "🔄 Auto-updated", True)
+                        break
             except Exception as e:
                 logger.error(f"⚠️ Auto-update thread error: {e}")
             stop_ev.wait(s.autoUpdateInterval * 60)
