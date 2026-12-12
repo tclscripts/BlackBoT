@@ -63,7 +63,7 @@ def _api_base():
     if not getattr(config, "monitor_status", False):
         logger.debug("Monitoring disabled via settings.monitor_status = False")
         return None
-    return "http://87.106.56.156:8000"
+    return "https://uptime.tclscripts.net"  # a name, not an IP, so the server can move
 
 
 def _machine_fingerprint() -> str:

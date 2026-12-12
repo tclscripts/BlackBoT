@@ -1,5 +1,34 @@
 #########################################################################
 #
+# Version v1.0.46
+#
+#########################################################################
+
+Please read
+# the bot restarts once to install this version and updates its libraries (Windows: stop the bot and run "python Launcher.py setup" to get the new library versions)
+# statistics may go down: old messages were counted again after every restart. The totals are recounted once from the stored messages
+
+New
+# "python3 Launcher.py autostart on" starts the bot again after a reboot or crash (Linux, macOS)
+# Launcher: new menu, and the commands status, start, stop, restart, logs
+
+Solved
+# each reconnect left threads behind, until the bot could not start new ones and stopped working
+# stats web pages moved to another port after a reconnect
+# channels with public_stats off were still visible on the web pages and API
+# logins refused by X, Q or NickServ were repeated every minute; the reason is now in the log
+# auto update: a broken download no longer replaces files, and a failed update no longer restarts the bot
+# Manager: restart stopped the bot and did not start it again
+# new installs missed the pyyaml library
+
+Changed
+# library versions with known security problems are replaced
+# the bot reports its status to https://uptime.tclscripts.net instead of a fixed IP address
+# old statistics events are kept; STATS_PRUNING_ENABLED=true in .env deletes those older than 6 months
+----------------------------------------------------------------------------------
+
+#########################################################################
+#
 # Version v1.0.43
 #
 #########################################################################
