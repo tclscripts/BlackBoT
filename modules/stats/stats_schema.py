@@ -337,6 +337,15 @@ CREATE_STATS_BOT_LIFECYCLE_INDEXES = [
 # =============================================================================
 # MIGRATIONS (safe)
 # =============================================================================
+# Last event already counted in the statistics (one row)
+CREATE_STATS_AGGREGATOR_STATE_TABLE = """
+CREATE TABLE IF NOT EXISTS STATS_AGGREGATOR_STATE (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    last_processed_id INTEGER NOT NULL
+);
+"""
+
+
 def _safe_exec(sql_instance, statement: str):
     try:
         sql_instance.sqlite3_execute(statement)
@@ -413,6 +422,8 @@ def create_stats_tables(sql_instance):
     sql_instance.sqlite3_execute(CREATE_STATS_NICK_ACTIVITY_TABLE)
     for idx_sql in CREATE_STATS_NICK_ACTIVITY_INDEXES:
         sql_instance.sqlite3_execute(idx_sql)
+
+    sql_instance.sqlite3_execute(CREATE_STATS_AGGREGATOR_STATE_TABLE)
 
     sql_instance.sqlite3_execute(CREATE_STATS_BOT_LIFECYCLE_TABLE)
     for idx_sql in CREATE_STATS_BOT_LIFECYCLE_INDEXES:

@@ -27,7 +27,7 @@ class StatsConfig:
         'flush_interval': 5.0,  # seconds
         'archive_days': 180,  # Keep events for 6 months
         'max_events_per_aggregation': 5000,
-        'pruning_enabled': True,  # Enable/disable automatic pruning
+        'pruning_enabled': False,  # Off: deleting old events also removes them from the user pages
         'pruning_interval_days': 7,  # Run pruning every X days
         'pruning_keep_months': 6,  # Keep events for X months
         'pruning_batch_size': 1000,  # Delete in batches of X rows
@@ -122,7 +122,7 @@ class StatsConfig:
 
     def is_pruning_enabled(self):
         """Check if aggregator is enabled"""
-        return self.config.get('pruning_enabled', True) and self.is_enabled()
+        return self.config.get('pruning_enabled', False) and self.is_enabled()
 
     def get_pruning_interval_days(self):
         """Get pruning interval in days"""

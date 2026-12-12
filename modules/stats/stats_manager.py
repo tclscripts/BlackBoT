@@ -20,7 +20,6 @@ import socket
 from modules.stats.stats_aggregator import (
     run_aggregation_periodic,
     run_pruning_periodic,
-    get_pruner,
 )
 
 logger = get_logger("stats_manager")
@@ -313,8 +312,8 @@ class StatsManager:
         try:
             # Check if enabled
             if not self.config.is_pruning_enabled():
-                logger.info("Database pruning is disabled in config")
-                return False
+                logger.info("Old events are kept (STATS_PRUNING_ENABLED=true deletes them)")
+                return True
 
             # Stop existing pruner if running
             if self.pruner_worker and getattr(self.pruner_worker, "is_alive", lambda: False)():
@@ -335,7 +334,15 @@ class StatsManager:
 
             # Create worker
             self.pruner_worker = ThreadWorker(
-                target=lambda: run_pruning_periodic(self.sql, interval_days, keep_months),
+                target=lambda: run_pruning_periodic(
+                    self.sql,
+                    interval_days,
+                    keep_months=keep_months,
+                    batch_size=self.config.get_pruning_batch_size(),
+                    max_rows=self.config.get_pruning_max_per_run(),
+                    require_aggregated=self.config.get('pruning_require_aggregated', True),
+                    dry_run=self.config.get('pruning_dry_run', False),
+                ),
                 name="stats_pruner",
                 supervise=True
             )
