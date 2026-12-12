@@ -9,6 +9,7 @@ from functools import wraps
 
 from core import channel_actions as actions
 from core import channel_settings as settings
+from core import user_lists
 from core.ban_expiration_manager import make_ban, split_realname, user_forms
 from core.channel_settings import BAN_COMMANDS, PROTECTIONS, SETTINGS, show_time
 from core.environment_config import config
@@ -418,6 +419,10 @@ def _place_ban(request, name, mask, kind, seconds, reason, everywhere):
         guarded = next((m[0] for m in members if request.access_of(*m[:3])), None)
         if guarded:
             request.say(f"{mask} covers {guarded}, who has access on {channel}.")
+            return False
+        guarded = next((m[0] for m in members if user_lists.exempt(bot, channel, *m[:3])), None)
+        if guarded:
+            request.say(f"{mask} covers {guarded}, who is exempt from bans ({config.char}exempt list).")
             return False
         if len(members) > 2 and len(members) * 2 > len(request.members()):
             request.say(f"{mask} covers {len(members)} of the {len(request.members())} users on {channel}. "

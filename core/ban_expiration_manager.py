@@ -271,6 +271,9 @@ class BanExpirationManager:
             forms = user_forms(nick, ident, host)
             text = " ".join(forms).lower()
             now = time.time()
+            from core import user_lists
+            if user_lists.exempt(self.bot, channel, nick, ident, host):
+                return False
 
             for bans in (global_bans, local_bans):
                 for ban in bans:

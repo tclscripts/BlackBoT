@@ -15,7 +15,8 @@ command_groups = {
     'settings': ['set', 'unset', 'show'],
     'protections': [*START_WORDS],
     'messages': ['say', 'act', 'msg', 'omsg', 'broadcast'],
-    'users': ['userlist', 'info', 'add', 'delacc', 'del'],
+    'users': ['userlist', 'info', 'add', 'delacc', 'del', 'addhost', 'delhost', 'chuser', 'suspend', 'unsuspend', 'us', 'auto', 'ignore',
+              'exempt'],
     'account': ['hello', 'auth', 'deauth', 'pass', 'newpass', 'myset'],
     'tools': ['user', 'dns', 'ping', 'asn', 'version'],
     'system': ['status', 'uptime', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
@@ -108,19 +109,19 @@ command_definitions = [
      'flags': '-', 'id': '20'},
 
     {'name': 'add',
-     'description': 'Grant flags to a user (global or per-channel).\nUsage: !add <nick> <flags> [#channel]\nNotes: Without #channel it applies globally; otherwise locally.',
+     'description': 'Give access on the channel to users who are on it.\nUsage: !add <voice|op|admin|manager|master|owner> <nick> [nick] ...\nExamples:\n  !add op nick\nNotes: A level below your own. owner is for all channels, the others for this one.',
      'flags': 'NnmMA', 'id': '21'},
 
     {'name': 'userlist',
-     'description': 'List users with access and their flags (global or per-channel).\nUsage: !userlist [#channel]\nNotes: Without channel shows global entries.',
+     'description': 'List the users with access on the channel, or on all channels.\nUsage: !userlist [global]',
      'flags': 'NnmMAO', 'id': '22'},
 
     {'name': 'delacc',
-     'description': 'Remove flags from a user (global or per-channel).\nUsage: !delacc <nick> [#channel]\nNotes: If channel is omitted, removes global flags.',
+     'description': 'Take the access on the channel from users who are on it.\nUsage: !delacc <nick> [nick] ...',
      'flags': 'NnmMA', 'id': '23'},
 
     {'name': 'del',
-     'description': 'Delete a user/account from the bot’s DB.\nUsage: !del <nick>\nWarning: This is irreversible.',
+     'description': 'Delete a user, with all their access, hosts and settings. This cannot be undone.\nUsage: !del <user> [user] ...',
      'flags': 'NnmMA', 'id': '24'},
 
     {'name': 'info',
@@ -319,6 +320,28 @@ for _number, (_name, _ban) in enumerate(BAN_COMMANDS.items(), 70):
          'Notes:\n- The time looks like 30m, 12h, 7d; 0 is permanent.\n'
          '- Users who have access on the bot are not banned, nor masks that cover them or most of the channel.\n'
          '- With global the ban works on all channels; only for owners and masters.')
+_TIME = 'A time looks like 30m, 12h or 7d; 0 is until you remove it.'
+_add(83, 'addhost', 'NnmMA', 'Add a host to a user. Who comes from it is logged in without a password.\n'
+     'Usage: !addhost <user> <mask|nick>\nExamples:\n  !addhost john *!john@host.isp.net\n  !addhost john nick\n'
+     'Notes: Your own hosts, or those of users with a lower level. Masks that fit many people are refused.')
+_add(84, 'delhost', 'NnmMA', 'Remove a host from a user, or list the hosts.\nUsage: !delhost <user> [mask|number]\n'
+     'Notes: Who was logged in from that host is logged out.')
+_add(85, 'chuser', 'NnmM', 'Change the name of a user. Access, hosts and password stay the same.\n'
+     'Usage: !chuser <user> <new name>')
+_add(86, 'suspend', 'NnmMA', 'Suspend the access of a user for a while (normally 2 days).\n'
+     'Usage: !suspend <user> [time] [reason] | !suspend list\nExamples:\n  !suspend john\n  !suspend john 12h Abuse\n'
+     'Notes: Only users with a lower level. While suspended, kicks, bans and protections work on them too. ' + _TIME)
+for _number, _name in ((87, 'unsuspend'), (98, 'us')):
+    _add(_number, _name, 'NnmMA', f'Give a suspended user their access back.\nUsage: !{_name} <user>')
+_add(82, 'auto', 'NnmMAOV', 'Give op or voice to a user each time they join.\n'
+     'Usage: !auto <+o|-o|+v|-v> [user] [global] | !auto list\nExamples:\n  !auto +o : yourself\n  !auto +v john\n'
+     'Notes: For others you need the level admin. For everybody who joins: !set +autoop or +autovoice.')
+_add(88, 'ignore', 'NnmM', 'Do not listen to the commands of somebody, on any channel.\n'
+     'Usage: !ignore <add|del|list> [mask|nick|ID] [time] [reason]\nExamples:\n  !ignore add nick\n'
+     '  !ignore add *!*@host 1d Flood\n  !ignore del 12\nNotes: Normally for 6 hours. Protections still watch them. ' + _TIME)
+_add(89, 'exempt', 'NnmM', 'Users that are never banned by the stored bans, the ban commands or the protections.\n'
+     'Usage: !exempt <add|del|list> [mask|nick|ID] [time] [global] [reason]\nExamples:\n  !exempt add nick\n'
+     '  !exempt add *!*@host 7d Guest\n  !exempt del 3\nNotes: global is for the bot\'s owners. ' + _TIME)
 for _number, _name in enumerate(START_WORDS, 90):
     _flag = next(f for f, p in PROTECTIONS.items() if p.words == _name)
     _add(_number, _name, 'NnmM', f'The word list of the protection {_flag}.\n'
@@ -328,6 +351,6 @@ for _number, _name in enumerate(START_WORDS, 90):
          + ('\n  !badword add *word*:3 : with its own method, see !man antibadword-banmethod' if _name == 'badword' else ''))
 for _command in command_definitions:
     if _command['name'] in command_groups['channel'] + command_groups['bans'] + command_groups['settings'] \
-            + command_groups['protections'] \
+            + command_groups['protections'] + command_groups['users'] \
             and int(_command['id']) >= 40 and _command['name'] not in ('channels', 'addchan', 'delchan'):
         _command['description'] += '\n' + _CHANNEL.format(_command['name']).replace('Notes', 'Channel')

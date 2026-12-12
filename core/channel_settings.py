@@ -117,6 +117,8 @@ SETTINGS = {
                             "What warn tells the user in private."),
 }
 SETTINGS.update({
+    "autoop": Setting("flag", False, "Give op to everybody who joins. For one user: auto +o <user>."),
+    "autovoice": Setting("flag", False, "Give voice to everybody who joins. For one user: auto +v <user>."),
     "banmethod": Setting("method", "", "How the protections punish, when they have no method of their own set."),
     "oprotect": Setting("flag", False, "The protections leave the channel's ops alone."),
     "vprotect": Setting("flag", False, "The protections leave users with voice alone."),

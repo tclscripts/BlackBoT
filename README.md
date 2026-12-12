@@ -92,10 +92,10 @@ More channels are added on IRC, and stay after a restart:
 !addchan #channel
 ```
 
-Let others help. `O` is op, `M` is manager; see [Access levels](#access-levels).
+Let others help, with the level `voice`, `op`, `admin` or `manager`; see [Access levels](#access-levels). They must be on the channel when you add them:
 
 ```
-!add nick O #channel
+!add op nick
 ```
 
 ### 6. Turn on protections
@@ -243,7 +243,7 @@ Every user with access can choose how to receive the bot's answers. The choice a
 |---|---|---|
 | `N` | Boss owner | All channels |
 | `n` | Owner | All channels |
-| `m` | Master | All channels |
+| `m` | Master | One channel |
 | `M` | Manager | One channel |
 | `A` | Admin | One channel |
 | `O` | Op | One channel |
@@ -307,7 +307,7 @@ Examples:
 !ub 42
 ```
 
-Global bans are reserved for owners and masters. Masks that cover a user with access, or most of the channel, are refused.
+Global bans are reserved for the bot's owners. Masks that cover a user with access, or most of the channel, are refused.
 
 ### Settings and protections – manager and above
 
@@ -330,16 +330,32 @@ Global bans are reserved for owners and masters. Masks that cover a user with ac
 | `!msg <nick> <text>` | Private message to a user | Owner |
 | `!broadcast <text>` | Message to all channels | Owner |
 
-### Users and accounts
+### Users – admin and above
 
 | Command | Action |
 |---|---|
-| `!add <nick> <flags> [#channel]` | Give access |
-| `!delacc <nick> [#channel]` | Remove access |
-| `!del <nick>` | Delete a user |
-| `!userlist [#channel]` | List the users with access |
-| `!info <nick\|#channel>` | Show a user or a channel |
-| `auth`, `deauth` | Log in and out (private message) |
+| `!add <voice\|op\|admin\|manager\|master\|owner> <nick> ...` | Give access to users who are on the channel |
+| `!delacc <nick> ...` | Take their access on the channel |
+| `!del <user>` | Delete a user |
+| `!userlist [global]` | List the users with access (op and above) |
+| `!info <nick\|#channel>` | Show a user or a channel (voice and above) |
+| `!addhost <user> <mask\|nick>` | Add a host; whoever comes from it is logged in without a password |
+| `!delhost <user> [mask\|number]` | Remove a host, or list them |
+| `!chuser <user> <new name>` | Rename a user (manager and above) |
+| `!suspend <user> [time] [reason]`, `!suspend list` | Suspend a user's access, normally for 2 days |
+| `!unsuspend <user>`, `!us <user>` | Give a suspended user their access back |
+| `!auto <+o\|-o\|+v\|-v> [user]`, `!auto list` | Op or voice each time a user joins; everybody with access may set their own |
+| `!ignore <add\|del\|list> [mask\|nick\|ID] [time] [reason]` | Do not listen to somebody's commands (manager and above) |
+| `!exempt <add\|del\|list> [mask\|nick\|ID] [time] [global] [reason]` | Users that bans and protections leave alone (manager and above) |
+
+You can only change users whose level is below your own.
+
+### Your account
+
+| Command | Action |
+|---|---|
+| `auth <user> <password>`, `deauth` | Log in and out (private message) |
+| `auth save` | Remember the current host |
 | `pass`, `newpass` | Set or change your password (private message) |
 | `!myset <setting> <value>` | Your own settings: `output`, `autologin`, `email`, `greet` and others |
 
@@ -368,6 +384,7 @@ Settings belong to one channel and never affect the others. Everything is off un
 | `+xonly` | Kick, ban and set the topic through Undernet's X, even when the bot has no op. The bot must be logged in to X and have access on the channel. |
 | `xbanlevel`, `xbantime` | Level and duration of the bans set through X |
 | `+showhandle`, `+showid`, `+showtime`, `+showcount`, `+showurl` | Add the user, the ban's ID, its duration, the kick counter or the channel's address to kick reasons |
+| `+autoop`, `+autovoice` | Give op or voice to everybody who joins |
 | `general-bantime`, `general-banmask` | Duration and mask type for commands without their own |
 | `<command>-reason`, `<command>-bantime`, `<command>-banmask` | Values for one ban command, such as `b-bantime` |
 
@@ -410,7 +427,7 @@ Each protection has its own settings; replace `antipub` with the name of another
 
 Protections without warnings, such as `badhost`, have no `-banmethod` or `-warn`. `!man <protection>` lists the exact settings of each, including limits such as `chanflood 4:5` (4 lines in 5 seconds).
 
-Users with access are never punished. Ops, voices and halfops without access are, unless `+oprotect`, `+vprotect` or `+hoprotect` is set.
+Users with access are never punished, unless their access is suspended, and neither are those on the `!exempt` list. Ops, voices and halfops without access are, unless `+oprotect`, `+vprotect` or `+hoprotect` is set.
 
 ### Word lists
 

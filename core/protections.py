@@ -13,6 +13,7 @@ from functools import lru_cache
 from twisted.internet import reactor, threads
 
 from core import channel_actions as actions
+from core import automodes, user_lists
 from core import channel_settings as settings
 from core.channel_commands import Request, _build_mask, _place_ban
 from core.channel_settings import PROTECTIONS
@@ -141,7 +142,11 @@ def _exempt(request, nick, ident, host):
     if any(sign in status and _on(bot, channel, flag)
            for sign, flag in (("@", "oprotect"), ("+", "vprotect"), ("%", "hoprotect"))):
         return True
-    return bool(request.access_of(nick, ident, host))
+    return bool(request.access_of(nick, ident, host)) or user_lists.exempt(bot, channel, nick, ident, host)
+
+
+def just_punished(bot, channel, nick, host):
+    return time.monotonic() - _state(bot).done.get((channel.lower(), nick.lower(), host.lower()), -10) < 4
 
 
 def punish(bot, channel, flag, nick, ident, host, found="", method=None):
@@ -464,11 +469,13 @@ def after(bot, command, prefix, params):
         if command == "RPL_WHOREPLY" and len(params) >= 8:
             if any(nick == params[5].lower() for _, nick in _state(bot).joined):
                 _real_name(bot, params[5], params[2], params[3], params[7].partition(" ")[2])
+            automodes.recognized(bot, params[5], params[2], params[3])
         elif command in ("JOIN", "NICK"):
             user = _user(prefix)
             if user and bot.nickname.lower() not in (user[0].lower(), params[0].lower()):
                 if command == "JOIN":
                     _joined(bot, params[0], *user)
+                    automodes.joined(bot, params[0], *user)
                 else:
                     _renamed(bot, user[0], params[0], *user[1:])
     except Exception as e:

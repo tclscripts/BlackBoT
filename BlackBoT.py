@@ -114,7 +114,7 @@ from core.cache_manager import (
 )
 from core.monitor_client import ensure_enrollment, send_heartbeat, send_monitor_offline
 from core.log import get_logger, install_excepthook, log_session_banner
-from core import output, protections
+from core import output, protections, user_lists
 from core.ban_expiration_manager import BanExpirationManager, strip_hops
 from core.send_queue import SendQueue, ACTION
 from core.help import reply
@@ -1999,6 +1999,11 @@ class Bot(irc.IRCClient):
             handle = self.logged_in_users[userId].get("nick", nick)  # fallback to nick if missing
 
         if not self.check_access(channel, userId, flags_needed):
+            suspended = self.sql.sqlite_suspended(self.botId, userId, channel)
+            if suspended and self.is_logged_in(userId, lhost):
+                reason = suspended[0][4]
+                self.send_notice(nick, f"Your access is suspended{' on ' + channel if suspended[0][1] else ''}"
+                                       + (f": {reason}" if reason else "."))
             return None
         stored_hash = self.sql.sqlite_get_user_password(userId)
         if not stored_hash:
@@ -2711,15 +2716,13 @@ class Bot(irc.IRCClient):
         is_nick_cmd = False
         is_other_chan = False
         hostmask = f"{ident}@{host}" if ident and host else host
-        lhost = self.get_hostname(nick, f"{hostmask}", 0)
+        lhost = self.get_hostname(nick, host, 0)
 
         if not args:
             return
 
         # if is private message
         if is_private:
-            if self.check_private_flood_prot(lhost):
-                return
             feedback = nick
             if args[0].startswith(s.char):
                 command = args[0][1:]
@@ -2767,13 +2770,16 @@ class Bot(irc.IRCClient):
                 else:
                     return
 
-        if self.check_private_flood_prot(lhost):
+        if user_lists.ignored(self, nick, host):
             return
-
-        if not is_private and command:
-            pm = getattr(self, "plugin_manager", None)
-            if self.valid_command(command) or pm and pm.get_command(pm.resolve_command_name(command)):
-                feedback = output.choose(self, channel, nick, self.get_hostname(nick, host, 0))
+        pm = getattr(self, "plugin_manager", None)
+        is_command = bool(command) and bool(
+            self.valid_command(command) or pm and pm.get_command(pm.resolve_command_name(command)))
+        # Only what is said to the bot counts: who talks a lot on a channel is not flooding it
+        if (is_private or is_command) and self.check_private_flood_prot(lhost):
+            return
+        if is_command and not is_private:
+            feedback = output.choose(self, channel, nick, lhost)
 
         # ✅ CHECK PLUGIN COMMANDS FIRST
         if hasattr(self, 'plugin_manager'):

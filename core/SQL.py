@@ -10,6 +10,8 @@ logger = get_logger("sql")
 
 
 class SQL:
+    lists_version = 0  # grows with every change of the ignored and exempt masks
+
     def __init__(self, sqlite3_database, pool_size=5):
         self.database = sqlite3_database
         self._lock = threading.RLock()
@@ -439,6 +441,7 @@ class SQL:
             VALUES (?, ?, ?, ?, ?)
         """
         self.sqlite3_insert(query, [botId, host, now, expires, reason])
+        self.lists_version += 1
         selfbot.start_ignore_cleanup_if_needed()
 
     def sqlite_is_ignored(self, botId, host):
@@ -456,7 +459,7 @@ class SQL:
 
     def sqlite_cleanup_ignores(self):
         now = int(time.time())
-        query = "DELETE FROM IGNORES WHERE expires <= ?"
+        query = "DELETE FROM IGNORES WHERE expires <= ? AND expires > 0"
         self.sqlite3_insert(query, [now])
 
     def sqlite_log_login_attempt(self, botId, nick, host, userId, success):
@@ -649,10 +652,127 @@ class SQL:
         """(user name, host mask) of everybody who has access globally or on this channel."""
         return self.sqlite_select(
             "SELECT u.username, h.hostname FROM USERSHOSTNAMES h JOIN USERS u ON u.id = h.userId "
-            "WHERE h.botId = ? AND (EXISTS (SELECT 1 FROM GLOBALACCESS g WHERE g.userId = u.id AND g.botId = h.botId) "
+            "WHERE h.botId = ? AND NOT EXISTS (SELECT 1 FROM SUSPENDS s WHERE s.botId = h.botId AND s.userId = u.id "
+            "AND (s.channelId IS NULL OR s.channelId = (SELECT id FROM CHANNELS WHERE botId = h.botId "
+            "AND channelName = ? COLLATE NOCASE)) AND (s.expires = 0 OR s.expires > ?)) "
+            "AND (EXISTS (SELECT 1 FROM GLOBALACCESS g WHERE g.userId = u.id AND g.botId = h.botId) "
             "OR EXISTS (SELECT 1 FROM CHANNELACCESS a JOIN CHANNELS c ON c.id = a.channelId "
             "WHERE a.userId = u.id AND a.botId = h.botId AND c.channelName = ? COLLATE NOCASE))",
-            (botId, channel or ""))
+            (botId, channel or "", int(time.time()), channel or ""))
+
+    # users: names, hosts and levels
+    def sqlite_user_named(self, botId, name):
+        rows = self.sqlite_select("SELECT id, username FROM USERS WHERE botId = ? AND username = ? COLLATE NOCASE "
+                                  "ORDER BY username = ? DESC LIMIT 1", (botId, name, name))
+        return rows[0] if rows else None
+
+    def sqlite_rename_user(self, botId, userId, name):
+        self.sqlite3_update("UPDATE USERS SET username = ? WHERE botId = ? AND id = ?", (name, botId, userId))
+
+    def sqlite_remove_user_host(self, botId, userId, host):
+        self.sqlite3_update("DELETE FROM USERSHOSTNAMES WHERE botId = ? AND userId = ? AND hostname = ?",
+                            (botId, userId, host))
+
+    def sqlite_all_user_hosts(self, botId, only_access=False):
+        """(user id, name, host mask)"""
+        return self.sqlite_select(
+            "SELECT u.id, u.username, h.hostname FROM USERSHOSTNAMES h JOIN USERS u ON u.id = h.userId "
+            "WHERE h.botId = ? AND h.hostname IS NOT NULL" + (
+                " AND (u.id IN (SELECT userId FROM GLOBALACCESS) OR u.id IN (SELECT userId FROM CHANNELACCESS))"
+                if only_access else ""), (botId,)) or []
+
+    def sqlite_user_accesses(self, botId, userId):
+        """(channel, flag) for each access of a user; channel None: everywhere."""
+        return self.sqlite_select(
+            "SELECT NULL, v.accessFlag FROM GLOBALACCESS g JOIN VALIDACCESS v ON v.accessId = g.accessId "
+            "WHERE g.botId = ? AND g.userId = ? UNION ALL SELECT c.channelName, v.accessFlag FROM CHANNELACCESS a "
+            "JOIN VALIDACCESS v ON v.accessId = a.accessId JOIN CHANNELS c ON c.id = a.channelId "
+            "WHERE a.botId = ? AND a.userId = ?", (botId, userId, botId, userId)) or []
+
+    # suspended access
+    def sqlite_suspended(self, botId, userId=None, channel=None):
+        """(name, channel or None, by, expires or 0, reason, level of who did it) of what counts on the channel."""
+        return self.sqlite_select(
+            "SELECT u.username, c.channelName, s.addedBy, s.expires, s.reason, s.level FROM SUSPENDS s "
+            "JOIN USERS u ON u.id = s.userId LEFT JOIN CHANNELS c ON c.id = s.channelId "
+            "WHERE s.botId = ? AND (? IS NULL OR s.userId = ?) AND (s.expires = 0 OR s.expires > ?) "
+            "AND (s.channelId IS NULL OR c.channelName = ? COLLATE NOCASE) ORDER BY s.id",
+            (botId, userId, userId, int(time.time()), channel or "")) or []
+
+    def sqlite_suspend(self, botId, userId, channel, who, level, expires, reason):
+        now = int(time.time())
+        self.sqlite3_update("DELETE FROM SUSPENDS WHERE expires > 0 AND expires <= ?", (now,))
+        self.sqlite3_insert(
+            "INSERT INTO SUSPENDS (botId, userId, channelId, addedBy, level, added, expires, reason) VALUES (?, ?, "
+            "(SELECT id FROM CHANNELS WHERE botId = ? AND channelName = ? COLLATE NOCASE), ?, ?, ?, ?, ?)",
+            (botId, userId, botId, channel, who, level, now, expires, reason))
+
+    def sqlite_unsuspend(self, botId, userId, channel):
+        self.sqlite3_update(
+            "DELETE FROM SUSPENDS WHERE botId = ? AND userId = ? AND (channelId IS NULL OR channelId IN "
+            "(SELECT id FROM CHANNELS WHERE botId = ? AND channelName = ? COLLATE NOCASE))",
+            (botId, userId, botId, channel))
+
+    # automatic op and voice
+    def sqlite_automodes(self, botId, userId, channel):
+        return [r[0] for r in self.sqlite_select(
+            "SELECT a.mode FROM AUTOMODES a LEFT JOIN CHANNELS c ON c.id = a.channelId WHERE a.botId = ? "
+            "AND a.userId = ? AND (a.channelId IS NULL OR c.channelName = ? COLLATE NOCASE)",
+            (botId, userId, channel)) or ()]
+
+    def sqlite_automodes_of(self, botId, channel):
+        return self.sqlite_select(
+            "SELECT u.username, a.mode, c.channelName FROM AUTOMODES a JOIN USERS u ON u.id = a.userId "
+            "LEFT JOIN CHANNELS c ON c.id = a.channelId WHERE a.botId = ? "
+            "AND (a.channelId IS NULL OR c.channelName = ? COLLATE NOCASE) ORDER BY u.username",
+            (botId, channel)) or []
+
+    def sqlite_set_automode(self, botId, userId, channel, mode, on, who=""):
+        """Returns whether it was on before."""
+        where = ("botId = ? AND userId = ? AND mode = ? AND channelId IS "
+                 "(SELECT id FROM CHANNELS WHERE botId = ? AND channelName = ? COLLATE NOCASE)")
+        values = (botId, userId, mode, botId, channel)
+        had = bool(self.sqlite_select(f"SELECT 1 FROM AUTOMODES WHERE {where}", values))
+        if had and not on:
+            self.sqlite3_update(f"DELETE FROM AUTOMODES WHERE {where}", values)
+        elif on and not had:
+            self.sqlite3_insert(
+                "INSERT INTO AUTOMODES (botId, userId, mode, channelId, addedBy) VALUES (?, ?, ?, "
+                "(SELECT id FROM CHANNELS WHERE botId = ? AND channelName = ? COLLATE NOCASE), ?)", (*values, who))
+        return had
+
+    # ignored users and users exempt from bans: (id, mask, channel, by, added, expires or 0, reason)
+    def sqlite_ignores(self, botId):
+        return self.sqlite_select("SELECT id, host, NULL, addedBy, added, expires, reason FROM IGNORES "
+                                  "WHERE botId = ? AND host IS NOT NULL ORDER BY id DESC", (botId,)) or []
+
+    def sqlite_put_ignore(self, botId, mask, seconds, reason, who):
+        now = int(time.time())
+        self.sqlite3_insert("INSERT INTO IGNORES (botId, host, added, expires, reason, addedBy) VALUES (?, ?, ?, ?, ?, ?)",
+                            (botId, mask, now, now + seconds if seconds else 0, reason, who))
+        self.lists_version += 1
+
+    def sqlite_remove_ignore(self, botId, ignore_id):
+        self.sqlite3_update("DELETE FROM IGNORES WHERE botId = ? AND id = ?", (botId, ignore_id))
+        self.lists_version += 1
+
+    def sqlite_exempts(self, botId):
+        return self.sqlite_select(
+            "SELECT e.id, e.mask, c.channelName, e.addedBy, e.added, e.expires, e.reason FROM EXEMPTS e "
+            "LEFT JOIN CHANNELS c ON c.id = e.channelId WHERE e.botId = ? ORDER BY e.id DESC", (botId,)) or []
+
+    def sqlite_put_exempt(self, botId, channel, mask, seconds, reason, who):
+        now = int(time.time())
+        self.sqlite3_update("DELETE FROM EXEMPTS WHERE expires > 0 AND expires <= ?", (now,))
+        self.sqlite3_insert(
+            "INSERT INTO EXEMPTS (botId, channelId, mask, addedBy, added, expires, reason) VALUES (?, "
+            "(SELECT id FROM CHANNELS WHERE botId = ? AND channelName = ? COLLATE NOCASE), ?, ?, ?, ?, ?)",
+            (botId, botId, channel, mask, who, now, now + seconds if seconds else 0, reason))
+        self.lists_version += 1
+
+    def sqlite_remove_exempt(self, botId, exempt_id):
+        self.sqlite3_update("DELETE FROM EXEMPTS WHERE botId = ? AND id = ?", (botId, exempt_id))
+        self.lists_version += 1
 
     def sqlite_validchan(self, channel):
         query = "SELECT id FROM CHANNELS WHERE channelName = ? COLLATE NOCASE"
@@ -818,17 +938,21 @@ class SQL:
                 JOIN VALIDACCESS va ON ca.accessId = va.accessId
                 JOIN CHANNELS ch ON ca.channelId = ch.id
                 WHERE ca.botId = ? AND ca.userId = ? AND ch.channelName = ? COLLATE NOCASE AND va.accessFlag IN ({placeholders})
+                AND NOT EXISTS (SELECT 1 FROM SUSPENDS s WHERE s.botId = ca.botId AND s.userId = ca.userId
+                    AND (s.channelId IS NULL OR s.channelId = ca.channelId) AND (s.expires = 0 OR s.expires > ?))
                 LIMIT 1
             """
-            params = [botId, userId, channel] + flags_list
+            params = [botId, userId, channel] + flags_list + [int(time.time())]
         else:
             query = f"""
                 SELECT 1 FROM GLOBALACCESS ga
                 JOIN VALIDACCESS va ON ga.accessId = va.accessId
                 WHERE ga.botId = ? AND ga.userId = ? AND va.accessFlag IN ({placeholders})
+                AND NOT EXISTS (SELECT 1 FROM SUSPENDS s WHERE s.botId = ga.botId AND s.userId = ga.userId
+                    AND s.channelId IS NULL AND (s.expires = 0 OR s.expires > ?))
                 LIMIT 1
             """
-            params = [botId, userId] + flags_list
+            params = [botId, userId] + flags_list + [int(time.time())]
 
         return bool(self.sqlite_select(query, tuple(params)))
 
@@ -840,7 +964,8 @@ class SQL:
                 FROM USERS u
                          JOIN USERSHOSTNAMES h ON h.userId = u.id AND h.botId = u.botId
                 WHERE u.botId = ?
-                  AND ? LIKE REPLACE(REPLACE(h.hostname, '*', '%'), '?', '_')
+                  AND ? LIKE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(h.hostname, '\\', '\\\\'), '%', '\\%'), '_', '\\_'),
+                                             '*', '%'), '?', '_') ESCAPE '\\'
                     COLLATE NOCASE
                     LIMIT 1 \
                 """
@@ -1036,6 +1161,8 @@ class SQL:
             "DELETE FROM GLOBALACCESS WHERE botId = ? AND userId = ?",
             "DELETE FROM CHANNELACCESS WHERE botId = ? AND userId = ?",
             "DELETE FROM USERLOGINS WHERE botId = ? AND userId = ?",
+            "DELETE FROM SUSPENDS WHERE botId = ? AND userId = ?",
+            "DELETE FROM AUTOMODES WHERE botId = ? AND userId = ?",
             "DELETE FROM USERS WHERE botId = ? AND id = ?"
         ]
         for q in queries:
@@ -1356,6 +1483,21 @@ class SQL:
         self.sqlite3_execute(ignores)
         self.create_seen_tables()
         self.sqlite3_execute(channel_words)
+        # channelId NULL: on all channels; expires 0: until it is removed
+        owner = ("FOREIGN KEY (channelId) REFERENCES CHANNELS(id) ON DELETE CASCADE, "
+                 "FOREIGN KEY (userId) REFERENCES USERS(id) ON DELETE CASCADE")
+        self.sqlite3_execute(f"""CREATE TABLE IF NOT EXISTS SUSPENDS (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, botId INTEGER NOT NULL, userId INTEGER NOT NULL, channelId INTEGER,
+            addedBy TEXT, level INTEGER, added INTEGER, expires INTEGER NOT NULL DEFAULT 0, reason TEXT, {owner})""")
+        self.sqlite3_execute(f"""CREATE TABLE IF NOT EXISTS AUTOMODES (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, botId INTEGER NOT NULL, userId INTEGER NOT NULL, channelId INTEGER,
+            mode TEXT NOT NULL, addedBy TEXT, {owner})""")
+        self.sqlite3_execute("""CREATE TABLE IF NOT EXISTS EXEMPTS (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, botId INTEGER NOT NULL, channelId INTEGER, mask TEXT NOT NULL,
+            addedBy TEXT, added INTEGER, expires INTEGER NOT NULL DEFAULT 0, reason TEXT,
+            FOREIGN KEY (channelId) REFERENCES CHANNELS(id) ON DELETE CASCADE)""")
+        if "addedBy" not in [column[1] for column in self.sqlite_select("PRAGMA table_info(IGNORES)") or ()]:
+            self.sqlite3_execute("ALTER TABLE IGNORES ADD COLUMN addedBy TEXT")
         self.sqlite3_execute(bans_local)
         self.sqlite3_execute(bans_global)
 
@@ -1369,6 +1511,8 @@ class SQL:
             "CREATE INDEX IF NOT EXISTS idx_globalaccess_keys ON GLOBALACCESS(botId, userId)",
             "CREATE INDEX IF NOT EXISTS idx_validaccess_flag ON VALIDACCESS(accessFlag)",
             "CREATE INDEX IF NOT EXISTS idx_userlogins_user ON USERLOGINS(botId, userId, timestamp)",
+            "CREATE INDEX IF NOT EXISTS idx_suspends_user ON SUSPENDS(botId, userId)",
+            "CREATE INDEX IF NOT EXISTS idx_automodes_user ON AUTOMODES(botId, userId)",
             "CREATE INDEX IF NOT EXISTS idx_ignores_bot_host ON IGNORES(botId, host)",
             "CREATE INDEX IF NOT EXISTS idx_bans_global_bot ON bans_global(botId)",
             "CREATE INDEX IF NOT EXISTS idx_bans_global_expires ON bans_global(expires_at)"

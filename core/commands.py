@@ -1,5 +1,5 @@
 import time
-from core import channel_commands, output
+from core import channel_commands, output, user_commands, user_lists
 from core.ban_expiration_manager import split_realname
 from core.channel_settings import forget as forget_settings, parse_time
 from core.help import help_lines, man_lines, reply
@@ -19,7 +19,7 @@ logger = get_logger("commands")
 def __getattr__(name):
     """The channel commands are functions of this module too, always in their latest version."""
     if name.startswith("cmd_"):
-        return getattr(channel_commands, name)
+        return getattr(user_commands if hasattr(user_commands, name) else channel_commands, name)
     raise AttributeError(name)
 
 
@@ -1329,8 +1329,9 @@ def cmd_userlist(self, channel, feedback, nick, host, msg):
         return
 
     lines = [f"{label}:"]
+    suspended = {row[0] for row in self.sql.sqlite_suspended(botId, None, None if show_global else target_channel)}
     for username, flag in users:
-        lines.append(f"• {username} ({flag})")
+        lines.append(f"• {username} ({flag}{', suspended' if username in suspended else ''})")
 
     for part in self.split_irc_message_parts(lines[1:], separator="\n"):
         self.send_message(feedback, f"{lines[0]}\n{part}")
@@ -1438,6 +1439,11 @@ def cmd_del(self, channel, feedback, nick, host, msg):
         target_id = self.sql.sqlite_get_user_id_by_name(self.botId, username)
         if not target_id:
             self.send_message(feedback, f"ℹ️ User '{username}' not found.")
+            continue
+
+        if not user_lists.above(self, userId, target_id):
+            self.send_message(feedback, f"⛔ You cannot delete user '{username}': they have the same level as you "
+                                        "or a higher one, here or on another channel.")
             continue
 
         target_flag = self.sql.sqlite_get_max_flag(self.botId, target_id, channel)
@@ -1550,6 +1556,11 @@ def cmd_info(self, channel, feedback, nick, host, msg):
     settings_str = '\n'.join([f"➤ {k}: {v}" for k, v in (user_settings or {}).items()]) if user_settings else "None"
 
     added_by, last_modified_by = self.sql.sqlite_get_user_audit(self.botId, userId)
+    for _, where, who, _, why, _ in self.sql.sqlite_suspended(self.botId, userId, channel):
+        local_str += f" (suspended {'here' if where else 'everywhere'} by {who}{': ' + why if why else ''})"
+    modes = self.sql.sqlite_automodes(self.botId, userId, channel)
+    if modes:
+        local_str += f", automatic +{''.join(sorted(set(modes)))}"
 
     self.send_message(feedback, f"👤 Info for user `{username}`:\n"
                                 f"➤ Added on: {added_str}\n"
