@@ -2772,7 +2772,7 @@ class Bot(irc.IRCClient):
         if not is_private and command:
             pm = getattr(self, "plugin_manager", None)
             if self.valid_command(command) or pm and pm.get_command(pm.resolve_command_name(command)):
-                feedback = output.choose(self, channel, nick, lhost)
+                feedback = output.choose(self, channel, nick, self.get_hostname(nick, host, 0))
 
         # ✅ CHECK PLUGIN COMMANDS FIRST
         if hasattr(self, 'plugin_manager'):
