@@ -178,7 +178,10 @@ def help_lines(bot, channel, nick, host, question):
             text = with_char(usage(name, commands[name]["description"]), commands)
             alike.setdefault(text.removeprefix(char + name).strip(), []).append(bold(char + name))
         shown = [f"{', '.join(names)} {syntax}".strip() for syntax, names in alike.items()]
-        return wrap(shown, "Account (in private, not on a channel): " if word == "account" else f"{word.capitalize()}: ")
+        lines = wrap(shown, "Account (in private, not on a channel): " if word == "account" else f"{word.capitalize()}: ")
+        if word == "protections":
+            lines.append(f"These are word lists. All protections: {bold(char + 'man protections')}")
+        return lines
 
     if word in ("public", "pub", "local", "global", "glob"):
         def fits(flags):
@@ -219,17 +222,41 @@ def man_lines(bot, channel, nick, host, question):
     every = {c["name"]: c for c in bot.commands or []}
     on_channel = asker.channel if asker.channel and (asker.globally or asker.locally) else None
 
+    def usual(name):
+        found = re.search(r"\(normally (.+)\)", settings.SETTINGS[name].help)
+        return f"normal ({found.group(1)})" if found else "normal"
+
     def now(name):
         value = settings.get(bot, on_channel, name)
-        return ("on" if value else "off") if isinstance(value, bool) else str(value) if value != "" else "normal"
+        return ("on" if value else "off") if isinstance(value, bool) else str(value) or usual(name)
 
     if not word:
         return [f"Usage: {char}man <command|setting> ; commands: {char}help ; settings: {char}set"]
+    if word in ("protections", "protection"):
+        active = [n for n in settings.PROTECTIONS if on_channel and settings.get(bot, on_channel, n)]
+        lines = wrap([f"{bold(n)} {p.help.split('.')[0]}" for n, p in settings.PROTECTIONS.items()])
+        lines += wrap([f"{char}set +antipub turns one on", f"{char}man antipub explains it",
+                       "users with access are never punished"], f"{bold('Usage')}: ")
+        return lines + (wrap([", ".join(active) or "none"], f"{bold('On now on ' + on_channel)}: ") if on_channel else [])
+    if word in settings.PROTECTIONS:
+        protection = settings.PROTECTIONS[word]
+        lines = wrap([settings.SETTINGS[word].help], f"{bold(word)} - ")
+        lines += wrap([f"{char}set +{word} | {char}set -{word}"]
+                      + ([f"its words: {char}{protection.words} list, add <word>, del <number>"] if protection.words else []),
+                      f"{bold('Usage')}: ")
+        own = [n for n, s in settings.SETTINGS.items()
+               if n not in settings.PROTECTIONS and (n.startswith(protection.prefix + "-") or s.help.startswith(word + ":"))]
+        lines += wrap([f"{n} = {now(n)}" if on_channel else n for n in own], f"{bold('Settings')}: ")
+        lines += wrap([f"explained by {char}man <setting>", "users with access are never punished",
+                       "ops, voices and halfops are, unless +oprotect, +vprotect, +hoprotect"], f"{bold('Notes')}: ")
+        return lines + ([f"{bold('Now on ' + on_channel)}: {now(word)}"] if on_channel else [])
     if word in settings.SETTINGS:
         setting = settings.SETTINGS[word]
         lines = wrap([setting.help], f"{bold(word)} - ")
         lines += wrap([with_char(settings.SYNTAX[setting.kind].format(word), ["set"]),
                        f"{char}unset {word} brings back the normal value"], f"{bold('Usage')}: ")
+        if setting.kind == "method":
+            lines += wrap([f"{n} = {m}" for n, m in settings.METHODS.items()], f"{bold('Methods')}: ")
         if setting.kind == "mask":
             lines += wrap([f"{n} = {m}" for n, m in settings.MASKS.items()], f"{bold('Types')}: ")
         if on_channel:

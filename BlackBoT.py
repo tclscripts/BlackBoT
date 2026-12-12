@@ -114,7 +114,7 @@ from core.cache_manager import (
 )
 from core.monitor_client import ensure_enrollment, send_heartbeat, send_monitor_offline
 from core.log import get_logger, install_excepthook, log_session_banner
-from core import output
+from core import output, protections
 from core.ban_expiration_manager import BanExpirationManager, strip_hops
 from core.send_queue import SendQueue, ACTION
 from core.help import reply
@@ -1034,11 +1034,12 @@ class Bot(irc.IRCClient):
             reactor.callFromThread(self.send_queue.put, line, priority)
 
     def lineReceived(self, line):
-        try:
-            line = line.decode("utf-8")
-        except UnicodeDecodeError:
-            return
-        super().lineReceived(line)
+        super().lineReceived(line.decode("utf-8", "replace"))
+
+    def handleCommand(self, command, prefix, params):
+        protections.before(self, command, prefix, params)
+        super().handleCommand(command, prefix, params)
+        protections.after(self, command, prefix, params)
 
     def connectionLost(self, reason):
         # shutdown stats system

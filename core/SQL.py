@@ -631,6 +631,20 @@ class SQL:
                     "INSERT INTO SETTINGS (botId, channelId, settingId, timeSet, setBy, readOnly, settingValue) "
                     "VALUES (?, ?, ?, ?, ?, 0, ?)", (botId, channel_id, setting, time.time(), who, value))
 
+    def sqlite_channel_words(self, botId):
+        return self.sqlite_select(
+            "SELECT c.channelName, w.list, w.id, w.word FROM CHANNELWORDS w JOIN CHANNELS c ON c.id = w.channelId "
+            "WHERE w.botId = ? ORDER BY w.id", (botId,))
+
+    def sqlite_add_channel_word(self, botId, channel, name, word, who=""):
+        self.sqlite3_insert(
+            "INSERT INTO CHANNELWORDS (botId, channelId, list, word, addedBy, added) SELECT ?, id, ?, ?, ?, ? "
+            "FROM CHANNELS WHERE botId = ? AND channelName = ? COLLATE NOCASE",
+            (botId, name, word, who, time.time(), botId, channel))
+
+    def sqlite_remove_channel_word(self, botId, word_id):
+        self.sqlite3_update("DELETE FROM CHANNELWORDS WHERE botId = ? AND id = ?", (botId, word_id))
+
     def sqlite_access_hosts(self, botId, channel):
         """(user name, host mask) of everybody who has access globally or on this channel."""
         return self.sqlite_select(
@@ -1199,6 +1213,16 @@ class SQL:
                                    FOREIGN KEY (settingId) REFERENCES VALIDSETTINGS(id) ON UPDATE NO ACTION ON DELETE CASCADE,
                                    FOREIGN KEY (botId) REFERENCES BOTSETTINGS(botId) ON UPDATE NO ACTION ON DELETE CASCADE
                         ); """
+        channel_words = """ CREATE TABLE IF NOT EXISTS CHANNELWORDS (
+                                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                                botId INTEGER NOT NULL,
+                                channelId INTEGER NOT NULL,
+                                list TEXT NOT NULL,
+                                word TEXT NOT NULL,
+                                addedBy TEXT,
+                                added TIMESTAMP,
+                                FOREIGN KEY (channelId) REFERENCES CHANNELS(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                        ); """
         valid_settings = """ CREATE TABLE IF NOT EXISTS VALIDSETTINGS (
                                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                                  setting TEXT NOT NULL,
@@ -1331,6 +1355,7 @@ class SQL:
         self.sqlite3_execute(user_logins)
         self.sqlite3_execute(ignores)
         self.create_seen_tables()
+        self.sqlite3_execute(channel_words)
         self.sqlite3_execute(bans_local)
         self.sqlite3_execute(bans_global)
 

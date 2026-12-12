@@ -10,9 +10,9 @@ from functools import wraps
 from core import channel_actions as actions
 from core import channel_settings as settings
 from core.ban_expiration_manager import make_ban, split_realname, user_forms
-from core.channel_settings import BAN_COMMANDS, SETTINGS, show_time
+from core.channel_settings import BAN_COMMANDS, PROTECTIONS, SETTINGS, show_time
 from core.environment_config import config
-from core.help import reply, syntax_of
+from core.help import reply, syntax_of, wrap
 
 ALL_ACCESS = "NnmMAOVPB"
 PAGE = 5
@@ -111,8 +111,11 @@ def _shown(request, name):
 def cmd_set(request):
     if not request.args:
         flags = [n for n, s in SETTINGS.items() if s.kind == "flag"]
-        own = [n for n in SETTINGS if n not in flags and n.rsplit("-", 1)[0] not in BAN_COMMANDS]
-        request.say(f"On or off ({config.char}set +name or -name): {', '.join(flags)}",
+        flags = [n for n in flags if n not in PROTECTIONS]
+        of_others = {*BAN_COMMANDS, *(p.prefix for p in PROTECTIONS.values())}
+        own = [n for n in SETTINGS if SETTINGS[n].kind != "flag" and n.rsplit("-", 1)[0] not in of_others]
+        request.say(f"Protections ({config.char}set +name or -name): {', '.join(PROTECTIONS)}",
+                    f"On or off ({config.char}set +name or -name): {', '.join(flags)}",
                     f"With a value ({config.char}set name value): {', '.join(own)}",
                     f"For each of {', '.join(BAN_COMMANDS)}: <command>-reason, <command>-bantime, <command>-banmask",
                     f"Explained: {config.char}man <setting> ; what is set here: {config.char}show")
@@ -131,6 +134,10 @@ def cmd_set(request):
             request.say("I am not logged in to X, so xonly cannot work.")
             return
         value = "1" if sign == "+" else "0"
+        words = name in PROTECTIONS and PROTECTIONS[name].words
+        if words and sign == "+" and not settings.words(request.bot, request.channel, words):
+            settings.add_words(request.bot, request.channel, words, settings.START_WORDS[words], request.handle)
+            request.say(f"It starts with the usual words: {config.char}{words} list")
     elif not value:
         request.say(f"{name} on {request.channel}: {_shown(request, name)}")
         return
@@ -160,6 +167,53 @@ def cmd_show(request):
         return
     changed = settings.changed(request.bot, request.channel)
     request.say(f"Set on {request.channel}: " + (" ; ".join(changed) or "nothing, everything is normal"))
+
+
+def _word_command(words):
+    """The command of a protection's word list."""
+    flag = next(f for f, p in PROTECTIONS.items() if p.words == words)
+
+    def run(request):
+        bot, channel = request.bot, request.channel
+        what, _, word = request.text.partition(" ")
+        what, word = what.lower(), " ".join(word.split())
+        have = settings.words(bot, channel, words)
+        if what == "list":
+            pages = max(1, -(-len(have) // 20))
+            page = min(max(int(word) if word.isdigit() else 1, 1), pages)
+            shown = [f"{n}: {w}" for n, (_, w) in enumerate(have, 1)][(page - 1) * 20:page * 20]
+            state = "on" if settings.get(bot, channel, flag) else f"off ({config.char}set +{flag} turns it on)"
+            request.say(f"{flag} on {channel} is {state} ; {len(have)} words ; page {page} of {pages}", *wrap(shown))
+        elif what == "add" and word:
+            if words != "badword" or not re.search(r".:[1-7]$", word):
+                plain = word.lstrip("+")
+            else:
+                plain = word[:-2]
+            if len(re.sub(r"[*?\s]", "", plain)) < 1 or len(word) > 100:
+                request.say("The word is empty, covers everything or is longer than 100 characters.")
+            elif any(w.lower() == word.lower() for _, w in have):
+                request.say(f"{word} is already on the list.")
+            elif len(have) >= 500:
+                request.say("The list is full (500 words).")
+            else:
+                settings.add_words(bot, channel, words, [word], request.handle)
+                request.say(f"✅ Added {'the exception ' if word[0] == '+' else ''}{word} ({len(have) + 1}) on {channel}.")
+        elif what == "del" and word:
+            found = next((x for x in have if x[1].lower() == word.lower()), None)
+            if not found and word.isdigit() and 0 < int(word) <= len(have):
+                found = have[int(word) - 1]
+            if found:
+                settings.remove_word(bot, found[0])
+            request.say(f"✅ Removed {found[1]} from {channel}." if found else f"{word} is not on the list.")
+        else:
+            request.say(f"Usage: {syntax_of(bot, words)}")
+    run.__name__ = f"cmd_{words}"
+    run.__module__ = __name__
+    return command(needs_args=True)(run)
+
+
+for _name in settings.START_WORDS:
+    globals()[f"cmd_{_name}"] = _word_command(_name)
 
 
 # ───────────────────────────── users and channel ─────────────────────────────
@@ -340,20 +394,22 @@ def _too_wide(request, mask):
 
 
 def _place_ban(request, name, mask, kind, seconds, reason, everywhere):
-    """Store the ban, set it on the channel (or on all of them) and kick the users it covers."""
+    """Store the ban, set it on the channel (or on all of them) and kick the users it covers.
+
+    Returns False when the ban was refused."""
     bot = request.bot
     try:
         ban = make_ban(mask, kind)
     except re.error as e:
         request.say(f"Wrong regex: {e}")
-        return
+        return False
     if kind == "mask" and _too_wide(request, mask):
-        return
+        return False
     for user, host in bot.sql.sqlite_access_hosts(bot.botId, None if everywhere else request.channel) or ():
         found = ban.host.search if kind == "regex" else ban.host.match
         if ban.real is None and found(host or ""):
             request.say(f"{mask} covers {user}, who has access.")
-            return
+            return False
 
     where, covered = request.channel, {}
     for channel in list(bot.channels) if everywhere else [where]:
@@ -362,11 +418,11 @@ def _place_ban(request, name, mask, kind, seconds, reason, everywhere):
         guarded = next((m[0] for m in members if request.access_of(*m[:3])), None)
         if guarded:
             request.say(f"{mask} covers {guarded}, who has access on {channel}.")
-            return
+            return False
         if len(members) > 2 and len(members) * 2 > len(request.members()):
             request.say(f"{mask} covers {len(members)} of the {len(request.members())} users on {channel}. "
                         "Use a narrower mask.")
-            return
+            return False
         covered[channel] = members
     request.channel = where
 
@@ -392,6 +448,7 @@ def _place_ban(request, name, mask, kind, seconds, reason, everywhere):
     kicked = sum(map(len, covered.values()))
     request.say(f"✅ Ban {ban_id} {'on all channels' if everywhere else 'on ' + where}: {mask} ; "
                 f"{show_time(seconds) if seconds else 'permanent'} ; {reason}" + (f" ; {kicked} kicked" if kicked else ""))
+    return True
 
 
 def _ban_command(name):

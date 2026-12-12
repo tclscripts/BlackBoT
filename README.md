@@ -1,346 +1,463 @@
-# 🤖 BlackBoT — Modular IRC Bot with Web Stats & Multi-Instance Manager
+# BlackBoT
 
-BlackBoT is a modern, modular IRC bot written in Python, designed for **stability**, **performance**, and **multi-instance operation**.  
-It includes a powerful **Web Statistics UI**, a full **instance manager**, and a rich command system with fine-grained permissions.
+A modular IRC channel bot written in Python, with complete channel protection, moderation commands, web statistics and a manager for running several bots side by side.
 
-**Uptime Contest:**  
-https://uptime.tclscripts.net (BlackBoT instances)
+BlackBoT brings the commands and protections of the [BlackTools](https://github.com/tclscripts) TCL script to a standalone bot. Eggdrop is not required.
 
----
+- **Moderation** – kicks, 12 types of ban, sticky and timed bans, regular expressions, global bans
+- **24 protections** – advertising, bad words, floods, join floods, bad nicknames, proxies and more, each with its own settings per channel
+- **Undernet X support** – log in to X, and kick, ban and set topics through it
+- **Built-in manual** – `!man` explains every command and setting on IRC
+- **Web statistics** – activity pages for each channel and user
+- **Easy to set up** – a Launcher that installs, creates, starts and watches your bots
+- **Multiple bots** – each with its own configuration, database and logs
+- **Low maintenance** – automatic updates, automatic restart after a crash or reboot, code reload without leaving IRC
+- **Plugins** – weather, seen, quotes, YouTube titles, IP lookup, horoscope, or your own
 
-# 📊 Stats Module (Web UI) — Overview
+## Contents
 
-The **Stats Module** is one of the core features of BlackBoT.
+**Tutorial:** [Create your bot in 6 steps](#create-your-bot-in-6-steps) · [Undernet: logging in to X](#undernet-logging-in-to-x) · [Keep the bot running](#keep-the-bot-running) · [Add another bot](#add-another-bot) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting)
 
-It collects IRC activity in real time and provides a **beautiful web interface** for both channels and users.
+**Reference:** [Using commands](#using-commands) · [Access levels](#access-levels) · [Commands](#command-reference) · [Channel settings](#channel-settings) · [Protections](#protections) · [Web statistics](#web-statistics) · [Maintenance](#maintenance) · [Privacy](#privacy)
 
-## 🔗 Access Links
+## Create your bot in 6 steps
 
-Once a bot instance is running, the Stats UI is available at:
-
-- **Channel UI**  
-  `http://<server-ip>:<port>/ui/<channel>`
-
-- **User Profile**  
-  `http://<server-ip>:<port>/profile/<channel>/<nick>`
-
-> If `STATS_API_HOST=0.0.0.0`, the UI is exposed on the server IP + port.
-
-Each bot instance can run its own Stats UI on a **separate port** (multi-bot safe).
-
----
-
-## 🧰 What the Stats UI Provides
-
-### 📌 Channel View (`/ui/<channel>`)
-- total messages, words, active users
-- **Top Talkers** (messages / words / characters)
-- activity heatmap (peak hours)
-- fun metrics (emoji, caps, questions, exclamations, links)
-- **reply pairs** (who interacts with whom)
-- records (longest message, most emojis, etc.)
-
-### 👤 User Profile (`/profile/<channel>/<nick>`)
-- total messages & activity style
-- average words per message
-- question / exclamation rate
-- sentiment analysis + trends
-- preferred hours & activity patterns
-- top interaction partners
-
----
-
-# ⚡ Highlights (Fixes & Improvements)
-
-## ✅ Fixes & Stability
-- safer restart / shutdown logic
-- improved DB locking & retry handling
-- more predictable ban / unban logic
-- consistent user linking (click nick → profile)
-- robust stats API startup & recovery
-
-## 🧠 Memory & Performance
-- optimized SQLite usage (WAL, cache tuning)
-- batched stats aggregation (non-blocking)
-- reduced memory pressure in workers
-- smarter caching for frequent lookups
-- thread supervisor for background workers
-
----
-
-# 🚀 Core Features
-
-- 🔥 **Multi-Instance Manager** (create / start / stop / restart bots)
-- 📦 Per-instance `.env` configuration
-- 📊 **Web Stats UI (per instance port)**
-- 🧠 Automatic updates
-- 🔐 NickServ authentication
-- 🛡️ SSL/TLS IRC connections
-- 🚓 Flood protection
-- 📡 DCC support
-- 🧵 Threaded background workers
-- 🧩 Modular command system
-- 🗂️ SQLite backend (per instance)
-
----
-
-# ▶️ Getting Started
-
-## 1️⃣ Start with the Launcher (IMPORTANT)
-
-BlackBoT is **always started via the Launcher** on first run.
+You need Python 3.10 or newer and Git, on Linux, macOS or Windows. On Debian or Ubuntu:
 
 ```bash
-python3 Launcher.py
+sudo apt install git python3 python3-venv
 ```
 
-This will:
+On Windows, write `python` instead of `python3` in all the commands below.
 
-* Create a virtual environment (`.venv`)
-* Install all required dependencies
-* Validate environment
+### 1. Download and set up
 
-If everything succeeds, you’re ready to create a bot instance.
-
-The menu shows every bot with its state, and lets you start, stop, restart and read logs.
-The same works from the command line:
-
-```
-python3 Launcher.py status
-python3 Launcher.py start|stop|restart|logs [bot]
-python3 Launcher.py help
+```bash
+git clone https://github.com/tclscripts/BlackBoT.git
+cd BlackBoT
+python3 Launcher.py setup
 ```
 
-## 2️⃣ Start again after a reboot or crash
+This creates a virtual environment in the bot's folder and installs the packages there. Nothing is installed system-wide.
 
-```
-python3 Launcher.py autostart on [bot]
-```
+### 2. Create the bot
 
-This adds one line to your own crontab (no root needed) that checks the bot every 5 minutes and
-starts it if it is not running. A bot stopped with `stop` or `!die` stays stopped until you start it.
-Use `autostart off` to remove the line. Not available on Windows.
-
----
-
-# ▶️ Running BlackBoT
-
-## Start Multi‑Instance Manager
-
-```
-python3 Manager.py
+```bash
+python3 Launcher.py manager create
 ```
 
-You will see an interactive menu:
+The manager asks a few questions. Press Enter to accept the value in brackets.
 
-1. Create new instance
-2. Start instance
-3. Stop instance
-4. Restart instance
-5. Edit configuration
-6. Delete instance
+| Question | What to answer |
+|---|---|
+| Instance name | A short name for this bot, such as `mybot`. Letters, digits and underscores. It names the bot's folder and is used in the commands below. |
+| Bot nickname | The nickname on IRC |
+| IRC username, real name | Shown in `/whois` |
+| IRC servers | For example `irc.undernet.org:6667`. Separate several servers with commas. |
+| Enable SSL connection | `y` for an encrypted connection. Then write the server with its TLS port, such as `irc.libera.chat:6697`. |
+| Channels | For example `#mychannel,#other` |
+| Authentication | The bot's account on the network: X on Undernet, Q on QuakeNet, NickServ elsewhere. Optional; see [Undernet: logging in to X](#undernet-logging-in-to-x). |
+| User modes | `+x` hides the bot's host on Undernet and QuakeNet, after it has logged in |
+| Environment, ports, advanced settings | Press Enter to keep the suggested values |
+| Auto-start with 'start all' | Only for `Manager.py start`. Restarting after a reboot is set in [Keep the bot running](#keep-the-bot-running). |
+| Start instance now | `y` starts the bot at once, so you can skip the start command in step 3 |
 
-## Start All Bot Instances
+### 3. Start it
 
-```
-python3 Manager.py start
-```
-
-## Start One Instance
-
-```
-python3 Manager.py start <InstanceName>
-```
-
-## Stop a Running Instance
-
-```
-python3 Manager.py stop <InstanceName>
+```bash
+python3 Launcher.py start mybot
+python3 Launcher.py logs mybot
 ```
 
-## Restart a Bot
+The log shows the connection, the login and the channels joined.
+
+### 4. Become the owner
+
+Do this right after the first start: **the first user who says hello becomes the owner.** In a private message to the bot:
 
 ```
-python3 Manager.py restart <InstanceName>
+/msg MyBot hello
+/msg MyBot pass <choose a password>
 ```
 
-## Check Process Running
+The bot recognizes you by your host. From another host, log in with `/msg MyBot auth <username> <password>`; `/msg MyBot auth save` remembers that host.
 
-Instances write their PID file here:
+### 5. Prepare the channel
 
-```
-instances/<Name>/<Name>.pid
-```
+Give the bot op, so that it can kick and ban. On Undernet it can also work through X, without op.
 
-Logs are stored at:
+More channels are added on IRC, and stay after a restart:
 
 ```
-instances/<Name>/logs/
+!addchan #channel
 ```
 
-To follow logs live:
+Let others help. `O` is op, `M` is manager; see [Access levels](#access-levels).
 
 ```
-tail -f instances/<Name>/logs/<Name>.log
+!add nick O #channel
 ```
 
----
+### 6. Turn on protections
 
-Follow the instructions as before.
-
----
-
-# 🧩 Using Commands
-
-BlackBoT includes an advanced modular command system. All commands can be executed in:
-
-### ✔️ Channel (public)
-
-Use the command prefix (default `!`) inside any channel where the bot is present.
-
-### ✔️ Private Message (PM)
-
-Send the bot a private message with the same command syntax.
-
-### ✔️ DCC Chat
-
-If you open a DCC session with the bot, all commands also work there.
-
----
-
-## ℹ️ Getting Help About Commands
-
-Use:
+Everything is off until you turn it on. A good start:
 
 ```
-!help
+!set +antipub
+!set +antichanflood
+!set +antirepeat
+!set +antijoinflood
 ```
 
-This will show **all commands you have access to**, grouped by:
+`!man protections` lists all of them, `!man antipub` explains one, and `!help` shows your commands.
 
-* **Public** commands – available to everyone
-* **Local (Channel)** commands – depend on your access flags in that channel
-* **Global** commands – require higher privileges
+## Undernet: logging in to X
 
-To get help for a specific command:
+With an X account the bot can hide its host and kick, ban and set topics through X.
+
+1. Register a username for the bot at [cservice.undernet.org](https://cservice.undernet.org). Use a separate one, not your own: X limits how many clients may be logged in with the same username.
+2. Enter the username and password when you create the bot. For an existing bot, edit `instances/<name>/.env`:
+
+   ```
+   BLACKBOT_UNDERNET_AUTH_ENABLED=true
+   BLACKBOT_UNDERNET_USERNAME=<username>
+   BLACKBOT_UNDERNET_PASSWORD=<password>
+   BLACKBOT_USER_MODES=+x
+   ```
+
+3. Restart the bot: `python3 Launcher.py restart <name>`. The log shows whether X accepted the login.
+4. Give that username access on your channel, for example level 100:
+
+   ```
+   /msg X adduser #channel <username> 100
+   ```
+
+5. Optionally, let the bot do everything through X on that channel: `!set +xonly`. The level of the bans is `xbanlevel` (normally 100) and may not be above the bot's own level at X.
+
+The other networks work in the same way, with `BLACKBOT_QUAKENET_...` for Q and `BLACKBOT_NICKSERV_...` for NickServ.
+
+## Keep the bot running
+
+```bash
+python3 Launcher.py autostart on mybot
+```
+
+The bot now comes back within 5 minutes after a reboot or a crash. This adds one line to your own crontab; root is not needed. A bot that you stop with `stop` or `!die` stays stopped until you start it. `autostart off` removes the line. Available on Linux and macOS.
+
+Everyday commands; the bot's name can be omitted when there is only one:
+
+| Command | Action |
+|---|---|
+| `python3 Launcher.py` | Open the menu, with all the actions below |
+| `python3 Launcher.py status` | Show every bot: state, uptime, autostart |
+| `python3 Launcher.py start [bot]` | Start |
+| `python3 Launcher.py stop [bot]` | Stop |
+| `python3 Launcher.py restart [bot]` | Restart |
+| `python3 Launcher.py logs [bot]` | Show the end of the log |
+| `python3 Launcher.py autostart [on\|off] [bot]` | Restart after a reboot or crash |
+| `python3 Launcher.py manager` | Create, edit and delete bots |
+| `python3 Launcher.py validate` | Check the installation |
+| `python3 Launcher.py repair` | Reinstall every package |
+
+## Add another bot
+
+Several bots run from the same folder, each with its own configuration, database, log and web port. Repeat steps 2 to 4 with another name:
+
+```bash
+python3 Launcher.py manager create
+python3 Launcher.py start secondbot
+python3 Launcher.py autostart on secondbot
+```
+
+To delete a bot, run `python3 Launcher.py manager` and choose *Delete instance*.
+
+## Configuration
+
+The settings of a bot are in `instances/<name>/.env`. Edit the file, then restart the bot. It contains passwords, so never share it.
+
+| Setting | Meaning |
+|---|---|
+| `BLACKBOT_NICKNAME`, `BLACKBOT_ALTNICK` | Nickname, and the one used when it is taken |
+| `BLACKBOT_USERNAME`, `BLACKBOT_REALNAME` | Ident and real name |
+| `BLACKBOT_SERVERS` | Servers as `host:port`, separated by commas |
+| `BLACKBOT_SSL_USE` | `true` for TLS connections |
+| `BLACKBOT_SOURCE_IP` | Local IP address to connect from, on servers with several |
+| `BLACKBOT_CHANNELS` | Channels joined at the start |
+| `BLACKBOT_UNDERNET_...`, `BLACKBOT_QUAKENET_...`, `BLACKBOT_NICKSERV_...` | Login on the network |
+| `BLACKBOT_USER_MODES` | Modes the bot sets on itself, such as `+x` |
+| `BLACKBOT_COMMAND_CHAR` | Command character, normally `!` |
+| `BLACKBOT_AUTO_UPDATE_ENABLED` | `false` turns automatic updates off |
+| `BLACKBOT_AUTO_UPDATE_INTERVAL` | Minutes between checks for a new version |
+| `BLACKBOT_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `STATS_API_ENABLED`, `STATS_API_HOST`, `STATS_API_PORT` | [Web statistics](#web-statistics) |
+| `BLACKBOT_MONITOR_STATUS` | See [Privacy](#privacy) |
+
+What belongs to a channel, such as protections, ban times and messages, is set on IRC with `!set`.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| The bot does not start or connect | `python3 Launcher.py logs <name>` shows the reason. `python3 Launcher.py validate` checks the installation, `repair` reinstalls the packages. |
+| It does not answer to commands | Check that it recognizes you: `/msg MyBot auth <username> <password>`. |
+| It does not kick or ban | It needs op on the channel, or `+xonly` with access at X. Users with access are never kicked or banned. |
+| X refuses the login | Check the username and password in `.env`, and that nobody else is logged in with that username. |
+| A protection does nothing | `!man <protection>` shows whether it is on. Test it with a user that has no access. |
+
+## Using commands
+
+Commands can be given in three ways:
+
+| Where | Example |
+|---|---|
+| On a channel, with the command character (`!` by default) | `!op nick` |
+| On a channel, with the bot's nickname | `BlackBoT op nick` |
+| In private or over DCC chat, with the channel first | `op #channel nick` |
+
+A channel written as the first argument makes the command work on that channel: `!b #channel nick`.
+
+### Help and manual
+
+| Command | Shows |
+|---|---|
+| `!help` | Your access level and the available topics |
+| `!help <topic>` | The commands of a topic, limited to those you may use |
+| `!man <command>` | Description, syntax, examples, settings and required access |
+| `!man <setting>` | What a channel setting does and its current value |
+| `!man protections` | All protections, and those active on the channel |
+
+### Choosing how the bot answers
+
+Every user with access can choose how to receive the bot's answers. The choice applies only to that user.
 
 ```
-!help command
+!myset output notice     by notice
+!myset output chan       on the channel
+!myset output msg        by private message
+!myset output reset      back to normal
 ```
 
-Example:
+## Access levels
+
+| Flag | Level | Scope |
+|---|---|---|
+| `N` | Boss owner | All channels |
+| `n` | Owner | All channels |
+| `m` | Master | All channels |
+| `M` | Manager | One channel |
+| `A` | Admin | One channel |
+| `O` | Op | One channel |
+| `V` | Voice | One channel |
+| `P` | Protected from kicks, bans and protections | – |
+| `B` | Bot, also protected | – |
+
+Each level includes the commands of the levels below it, with a few exceptions shown by `!man <command>`. Users with access cannot be kicked or banned by the moderation commands or by the protections.
+
+## Command reference
+
+`<required>` `[optional]`. Every command is documented in full by `!man <command>`.
+
+### Channel – op and above
+
+| Command | Action |
+|---|---|
+| `!k <nick\|mask> [reason]` | Kick a user, or everybody a mask covers |
+| `!warn <nick> [reason]` | Kick as a final warning |
+| `!o`, `!v`, `!ho` `[nick] ...` | Give op, voice or halfop, or take it from those who have it |
+| `!op`, `!deop`, `!voice`, `!devoice`, `!hop`, `!hdeop` `[nick]` | Give or take a status |
+| `!mode <modes> [values]` | Change the channel's modes |
+| `!t <text>` | Set the topic |
+| `!i <nick>` | Invite a user |
+
+Voice users may also use `!v`, `!voice`, `!devoice` and `!i`.
+
+### Bans – op and above
+
+Syntax: `!<command> <nick|mask> [time] [global] [reason]`. Times look like `30m`, `12h` or `7d`; `0` is permanent.
+
+| Command | Purpose | Normal duration |
+|---|---|---|
+| `!b` | General ban; also accepts `-regex` | 2 days |
+| `!stick` | Set again whenever somebody removes it | 2 days |
+| `!black` | Blacklist | Permanent |
+| `!n` | Inappropriate nickname | 2 hours |
+| `!id` | Inappropriate ident | 2 hours |
+| `!mb` | Abusive IRC client | 2 days |
+| `!dr` | Drone | 15 days |
+| `!vr` | Infected computer | 3 days |
+| `!bw` | Abusive behavior | 1 day |
+| `!spam` | Advertising | 7 days |
+| `!bot` | Unwanted bot | 7 days |
+| `!troll` | Persistent troll | Permanent |
+
+| Command | Action |
+|---|---|
+| `!ub <nick\|mask\|ID> [global]` | Remove bans (also `!unban`) |
+| `!sb <nick\|mask\|ID> [global]` | Search the stored bans |
+| `!banlist [all\|global\|regex\|<who set them>] [page]` | List the stored bans |
+| `!ban <nick\|mask\|regex> [options]` | Ban with options: `-regex -sticky -d 1h30m -reason "text" -g` |
+
+Examples:
 
 ```
-!help op
+!b nick
+!b nick 12h Read the channel rules
+!b *!*@*.example.com 0
+!b -regex ^bad[0-9]+!.*@ 7d
+!ub 42
 ```
 
-To view channel‑specific help while in PM/DCC:
+Global bans are reserved for owners and masters. Masks that cover a user with access, or most of the channel, are refused.
+
+### Settings and protections – manager and above
+
+| Command | Action |
+|---|---|
+| `!set` | List all settings |
+| `!set +name`, `!set -name` | Turn a setting on or off |
+| `!set <name> <value>` | Give a setting a value |
+| `!unset <name>` | Return a setting to its normal value |
+| `!show [name]` | Show what is set on the channel (op and above) |
+| `!antipub`, `!badword`, `!antispam`, `!badnick`, `!badident`, `!badhost`, `!badrealname`, `!badquitpart` `<add\|del\|list>` | Manage the word list of a protection |
+
+### Messages
+
+| Command | Action | Access |
+|---|---|---|
+| `!say <text>` | Speak on the channel | Admin |
+| `!act <text>` | Send an action (`/me`) | Admin |
+| `!omsg [all] <text>` | Notice to the channel's ops | Op |
+| `!msg <nick> <text>` | Private message to a user | Owner |
+| `!broadcast <text>` | Message to all channels | Owner |
+
+### Users and accounts
+
+| Command | Action |
+|---|---|
+| `!add <nick> <flags> [#channel]` | Give access |
+| `!delacc <nick> [#channel]` | Remove access |
+| `!del <nick>` | Delete a user |
+| `!userlist [#channel]` | List the users with access |
+| `!info <nick\|#channel>` | Show a user or a channel |
+| `auth`, `deauth` | Log in and out (private message) |
+| `pass`, `newpass` | Set or change your password (private message) |
+| `!myset <setting> <value>` | Your own settings: `output`, `autologin`, `email`, `greet` and others |
+
+### Bot administration – owners
+
+| Command | Action |
+|---|---|
+| `!addchan`, `!delchan`, `!channels`, `!cycle` | Manage the bot's channels |
+| `!rehash` | Load changed code and settings without leaving IRC |
+| `!restart`, `!die`, `!jump` | Restart, stop, or change the server |
+| `!status`, `!uptime` | Resource usage and uptime |
+| `!update check`, `!update start` | Check for a new version, or install it |
+| `!listplugins`, `!plugininfo`, `!loadplugin`, `!unloadplugin`, `!reloadplugin` | Manage plugins |
+| `!chat`, `!botlink` | DCC chat and links between bots |
+
+### Tools – everybody
+
+`!dns`, `!ping`, `!asn`, `!version`, `!user`, and the commands of the plugins (`!help modules`).
+
+## Channel settings
+
+Settings belong to one channel and never affect the others. Everything is off until it is turned on.
+
+| Setting | Effect |
+|---|---|
+| `+xonly` | Kick, ban and set the topic through Undernet's X, even when the bot has no op. The bot must be logged in to X and have access on the channel. |
+| `xbanlevel`, `xbantime` | Level and duration of the bans set through X |
+| `+showhandle`, `+showid`, `+showtime`, `+showcount`, `+showurl` | Add the user, the ban's ID, its duration, the kick counter or the channel's address to kick reasons |
+| `general-bantime`, `general-banmask` | Duration and mask type for commands without their own |
+| `<command>-reason`, `<command>-bantime`, `<command>-banmask` | Values for one ban command, such as `b-bantime` |
+
+Mask types: `1` `*!*@host` · `2` `*!user@host` · `3` `nick!user@host` · `4` `nick!*@*` · `5` `*!user@*`
+
+## Protections
+
+Turn a protection on with `!set +name` and read about it with `!man name`.
+
+| Protection | Reacts to | Normal punishment |
+|---|---|---|
+| `antipub` | Channel names and links | Kick, then ban |
+| `antibadword` | Bad words | Kick, then ban |
+| `antispam` | Advertising sent to the bot in private | Ban |
+| `antirepeat` | The same line said repeatedly | Warning, then ban |
+| `antichanflood` | Too many lines in a short time | Kick, then ban |
+| `antilongtext` | Long lines | Kick, then ban |
+| `anticaps` | Lines in capital letters | Warning, then ban |
+| `anticolor`, `antibold`, `antiunderline` | Text formatting | Warning, then ban |
+| `repetitivechars` | One character repeated many times | Warning, then ban |
+| `antinotice`, `antictcp` | Notices and CTCP requests to the channel | Ban |
+| `nickflood` | Frequent nickname changes | Warning, then ban |
+| `antijoinflood` | Mass joins, and one user joining repeatedly | Closes the channel for 45 seconds; ban |
+| `badnick` | Bad nicknames | 30 seconds to change it, then ban |
+| `badident`, `badhost`, `badrealname` | Bad ident, host or real name on join | Ban |
+| `badquitpart`, `quitpartcolor`, `quitpartmsgflood` | Advertising, formatting or very long text in part and quit messages | Ban |
+| `inviteban` | Inviting the bot to other channels | Ban |
+| `noproxy` | Joining through a proxy or VPN | Ban |
+
+### Adjusting a protection
+
+Each protection has its own settings; replace `antipub` with the name of another.
+
+| Setting | Meaning |
+|---|---|
+| `antipub-banmethod` | `1` warn · `2` kick · `3` ban · `4` warn, kick · `5` warn, kick, ban · `6` kick, ban · `7` warn, ban |
+| `antipub-bantime`, `antipub-banmask` | Duration and mask type of the ban |
+| `antipub-reason`, `antipub-warn` | Texts of the ban and of the warning |
+| `antipub-chanmode` | Channel modes set for 45 seconds when it bans |
+
+Protections without warnings, such as `badhost`, have no `-banmethod` or `-warn`. `!man <protection>` lists the exact settings of each, including limits such as `chanflood 4:5` (4 lines in 5 seconds).
+
+Users with access are never punished. Ops, voices and halfops without access are, unless `+oprotect`, `+vprotect` or `+hoprotect` is set.
+
+### Word lists
 
 ```
-!help #channel
+!badword add *word*       everything that contains it
+!badword add word         only the word on its own
+!badword add +good        an exception
+!badword add *word*:3     with its own method (3 = ban)
+!badword list
+!badword del 3
 ```
 
----
+A list starts with a few common entries when its protection is first turned on.
 
-## 🧩 Command Access System
+## Web statistics
 
-Access is based on **flags** stored in the SQLite DB:
+Each bot can serve web pages with the activity of its channels:
 
-* `N` – Boss Owner
-* `n` – Owner
-* `m` – Master
-* `M` – Manager
-* `A` – Admin
-* `O` – Op
-* `V` – Voice
-* `P` – Protected
-* `B` – Bot
+- `http://<server>:<port>/ui/<channel>` – messages, words, top talkers, activity by hour, records, who talks to whom
+- `http://<server>:<port>/profile/<channel>/<nick>` – activity and habits of one user
 
-Each command lists the flags required. Use `!help command` to check.
+Each bot gets its own port when it is created, starting with 8000. It can be changed in the bot's `.env`:
 
----
+```
+STATS_API_ENABLED=true
+STATS_API_HOST=0.0.0.0
+STATS_API_PORT=8000
+```
 
-## 🛰️ DCC & BotLink Notes
+With `0.0.0.0` the pages are open to everybody who can reach the server; use `127.0.0.1` to keep them on the server itself.
 
-* Bot can accept DCC CHAT sessions.
-* Commands work identically over DCC.
-* BotLink uses DCC internally for bot‑to‑bot communication.
+## Maintenance
 
----
+- **Updates.** The bot checks GitHub for a new version and installs it by itself, including its libraries. `!update check` and `!update start` do the same on request.
+- **Reloading.** `!rehash` loads changed files and settings while the bot stays on IRC. Files with errors are refused and the running code is kept. The answer says when a restart is needed.
+- **Plugins.** Place Python files in `modules/custom/`; the existing ones are good examples.
 
-# ▶️ Running Bots
+## Privacy
 
-Same instructions as original README.
+- The bot stores channel activity in its own local database for `!seen` and for the statistics.
+- It reports its status to [uptime.tclscripts.net](https://uptime.tclscripts.net), where running bots are listed. `BLACKBOT_MONITOR_STATUS=false` in `.env` turns this off.
+- `noproxy` sends the hosts of joining users to ip-api.com. It is off by default.
 
----
+## Contributing
 
-# 📚 Complete Command List
+Bug reports, feature requests and pull requests are welcome on [GitHub](https://github.com/tclscripts/BlackBoT/issues).
 
-Below is the **full list of commands** supported by BlackBoT, extracted from the bot's internal command registry. Commands may be used **in channel**, **via private message**, or **over DCC**, depending on access.
+## License
 
----
-
-## 🟢 Public Commands (no access flags required)
-
-* **!hello** — private greeting
-* **!uptime** — show bot uptime
-* **!version** — show bot version
-* **!help** — show help for commands
-
----
-
-## 🏷️ Channel-Level Commands (require channel access)
-
-These depend on your access inside each channel.
-
-* **!op [nick]** — give +o
-* **!deop [nick]** — remove +o
-* **!voice [nick]** — give +v
-* **!devoice [nick]** — remove +v
-* **!hop [nick]** — give +h
-* **!hdeop [nick]** — remove +h
-* **!cycle [#channel]** — part + rejoin
-* **!say <target> <text>** — send message through bot
-
----
-
-## 🌐 Global Commands (require global flags: N,n,m,M,A,O depending on command)
-
-### 🔧 Bot Management
-
-* **!addchan #channel** — register/join channel
-* **!delchan #channel** — unregister/part channel
-* **!channels** — list stored channels
-* **!jump** — change to next server
-* **!restart** — restart bot
-* **!die** — shut down bot
-* **!rehash** — reload configuration
-* **!update check/start** — check or run updater
-* **!status** — system & thread status report
-
-### 👤 User & Access Management
-
-* **!add <nick> <flags> [#channel]** — grant access
-* **!delacc <nick> [#channel]** — remove access
-* **!del <nick>** — delete user
-* **!userlist [#channel]** — list users with access
-* **!info <nick|#channel>** — inspect info
-
-### 🔒 Authentication Commands
-
-* **auth <user> <pass>** — authenticate (PM only)
-* **auth save** — save current host
-* **pass <password>** — set your password (PM)
-* **newpass <password>** — change password (PM)
-* **deauth** — logout current host
-* **myset <setting> <value>** — change user settings
-
-### 🚫 Moderation
-
-* **!ban <mask> [options]** — advanced regex/mask ban
-
----
-
-# ❤️ Contribute & Support
-
-Pull requests and feature requests are welcome.
+BlackBoT is free software under the [GNU General Public License v3](LICENSE).

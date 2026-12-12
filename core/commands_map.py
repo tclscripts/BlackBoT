@@ -1,6 +1,6 @@
 # commands_map.py
 
-from core.channel_settings import BAN_COMMANDS
+from core.channel_settings import BAN_COMMANDS, PROTECTIONS, START_WORDS
 from core.environment_config import config
 
 # ───────────────────────────────────────────────
@@ -13,6 +13,7 @@ command_groups = {
                 'cycle', 'channels', 'addchan', 'delchan'],
     'bans': [*BAN_COMMANDS, 'ub', 'sb', 'banlist', 'ban', 'unban'],
     'settings': ['set', 'unset', 'show'],
+    'protections': [*START_WORDS],
     'messages': ['say', 'act', 'msg', 'omsg', 'broadcast'],
     'users': ['userlist', 'info', 'add', 'delacc', 'del'],
     'account': ['hello', 'auth', 'deauth', 'pass', 'newpass', 'myset'],
@@ -318,7 +319,15 @@ for _number, (_name, _ban) in enumerate(BAN_COMMANDS.items(), 70):
          'Notes:\n- The time looks like 30m, 12h, 7d; 0 is permanent.\n'
          '- Users who have access on the bot are not banned, nor masks that cover them or most of the channel.\n'
          '- With global the ban works on all channels; only for owners and masters.')
+for _number, _name in enumerate(START_WORDS, 90):
+    _flag = next(f for f, p in PROTECTIONS.items() if p.words == _name)
+    _add(_number, _name, 'NnmM', f'The word list of the protection {_flag}.\n'
+         f'Usage: !{_name} <add|del|list> [word|number|page]\n'
+         f'Examples:\n  !{_name} add *word* : everything that contains it\n  !{_name} add word : only the word alone\n'
+         f'  !{_name} add +good : an exception\n  !{_name} list\n  !{_name} del 3'
+         + ('\n  !badword add *word*:3 : with its own method, see !man antibadword-banmethod' if _name == 'badword' else ''))
 for _command in command_definitions:
     if _command['name'] in command_groups['channel'] + command_groups['bans'] + command_groups['settings'] \
+            + command_groups['protections'] \
             and int(_command['id']) >= 40 and _command['name'] not in ('channels', 'addchan', 'delchan'):
         _command['description'] += '\n' + _CHANNEL.format(_command['name']).replace('Notes', 'Channel')
