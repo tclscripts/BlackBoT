@@ -102,6 +102,25 @@ This will:
 
 If everything succeeds, you’re ready to create a bot instance.
 
+The menu shows every bot with its state, and lets you start, stop, restart and read logs.
+The same works from the command line:
+
+```
+python3 Launcher.py status
+python3 Launcher.py start|stop|restart|logs [bot]
+python3 Launcher.py help
+```
+
+## 2️⃣ Start again after a reboot or crash
+
+```
+python3 Launcher.py autostart on [bot]
+```
+
+This adds one line to your own crontab (no root needed) that checks the bot every 5 minutes and
+starts it if it is not running. A bot stopped with `stop` or `!die` stays stopped until you start it.
+Use `autostart off` to remove the line. Not available on Windows.
+
 ---
 
 # ▶️ Running BlackBoT

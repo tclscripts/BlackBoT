@@ -15,6 +15,10 @@ from datetime import datetime
 import re
 import platform
 
+from core.instance_control import (
+    AutostartError, autostart_enabled, clear_stopped, mark_stopped, set_autostart,
+)
+
 # Colors for terminal output
 class Colors:
     HEADER = '\033[95m'
@@ -1248,6 +1252,8 @@ STATS_API_PORT={config.stats_api_port}
             print_warning(f"Instance '{name}' is already running")
             return True
 
+        clear_stopped(self.base_dir, name)
+
         # -----------------------------
         # Helpers (stats port selection)
         # -----------------------------
@@ -1446,7 +1452,7 @@ STATS_API_PORT={config.stats_api_port}
             # pachetele de care ai nevoie acum (poți extinde lista)
             required = ["fastapi", "uvicorn", "pydantic"]
 
-            ok = ensure_packages(required, python_exec=python_exec, env=env, cwd=str(self.base_dir))
+            ok, _details = ensure_packages(required, python_exec=python_exec, env=env, cwd=str(self.base_dir))
             if not ok:
                 print_error("❌ Dependency installation failed. Check pip / permissions / venv.")
                 return False
@@ -1543,6 +1549,7 @@ STATS_API_PORT={config.stats_api_port}
             return False
 
         config = self.instances[name]
+        mark_stopped(self.base_dir, name)
 
         if self.get_instance_status(name) == "stopped":
             print_info(f"Instance '{name}' is already stopped")
@@ -1624,8 +1631,10 @@ STATS_API_PORT={config.stats_api_port}
                         os.kill(pid, sig)
 
                     if not force:
-                        # așteptăm puțin și, dacă încă trăiește, dăm KILL
-                        time.sleep(2)
+                        # oprirea curată durează ~10s; abia apoi dăm KILL
+                        deadline = time.time() + 20
+                        while psutil.pid_exists(pid) and time.time() < deadline:
+                            time.sleep(0.5)
                         if psutil.pid_exists(pid):
                             print_warning(f"Instance '{name}' didn't terminate gracefully, force killing...")
                             try:
@@ -1642,6 +1651,8 @@ STATS_API_PORT={config.stats_api_port}
                 except Exception as e:
                     print_error(f"Failed to stop instance '{name}' on POSIX: {e}")
                     return False
+
+            return True
 
         except (ValueError, OSError, ProcessLookupError) as e:
             print_error(f"Failed to stop instance '{name}': {e}")
@@ -1756,6 +1767,12 @@ STATS_API_PORT={config.stats_api_port}
         if self.get_instance_status(name) == "running":
             print_info(f"Stopping running instance '{name}'...")
             self.stop_instance(name)
+
+        try:
+            if autostart_enabled(self.base_dir, name):
+                set_autostart(self.base_dir, name, False)
+        except AutostartError as e:
+            print_warning(f"Autostart entry not removed: {e}")
 
         try:
             config = self.instances[name]

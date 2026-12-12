@@ -9,6 +9,7 @@ bcrypt~=4.3.0
 watchdog~=6.0.0
 
 requests~=2.32.4
+pyyaml
 pip~=23.2.1
 attrs~=25.3.0
 wheel~=0.41.2

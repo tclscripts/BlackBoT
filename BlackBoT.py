@@ -3407,8 +3407,8 @@ class Bot(irc.IRCClient):
                         ok, details = ensure_packages(requirements_file=requirements_file)
 
                         total = details.get('total', 0)
-                        installed = details.get('newly_installed', 0)
-                        failed = details.get('failed', 0)
+                        installed = len(details.get('newly_installed', []))
+                        failed = len(details.get('failed', []))
 
                         if ok:
                             if installed > 0:
@@ -3580,6 +3580,13 @@ class Bot(irc.IRCClient):
         from twisted.internet import reactor
 
         logger.info(f"💀 DIE command received: {reason}")
+
+        # Autostart must not bring back a bot that was told to die
+        try:
+            from core.instance_control import mark_stopped
+            mark_stopped(Path(__file__).resolve().parent, os.getenv("BLACKBOT_INSTANCE_NAME", "main"))
+        except Exception as e:
+            logger.warning(f"Could not mark the instance as stopped: {e}")
 
         # Graceful shutdown CU închidere SQL
         self.graceful_shutdown(reason)
@@ -4510,6 +4517,12 @@ if __name__ == '__main__':
             f.write(str(os.getpid()))
     except Exception as e:
         logger.warning(f"[PID] Failed to update pid file: {e!r}")
+
+    try:
+        from core.instance_control import clear_stopped
+        clear_stopped(base_dir, instance)
+    except Exception as e:
+        logger.warning(f"Could not clear the stopped marker: {e!r}")
 
     old_source = s.sourceIP
 

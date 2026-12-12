@@ -1,818 +1,547 @@
-# Combined Unified Manager
+#!/usr/bin/env python3
+"""BlackBoT Launcher: set up the environment, then start, stop and watch your bots."""
+from __future__ import annotations
 
-import os
-import subprocess
-from pathlib import Path
-from typing import List
 import json
+import os
+import shutil
+import subprocess
 import sys
+import time
+from datetime import datetime
+from pathlib import Path
 
-# Colors for terminal output
-class Colors:
-    HEADER = '\033[95m'
-    BLUE = '\033[94m'
-    CYAN = '\033[96m'
-    GREEN = '\033[92m'
-    WARNING = '\033[93m'
-    RED = '\033[91m'
-    BOLD = '\033[1m'
-    END = '\033[0m'
+BASE_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE_DIR))
 
+from core import instance_control as ctl  # noqa: E402
 
-def print_header(text: str):
-    print(f"\n{Colors.HEADER}{Colors.BOLD}{'=' * 70}{Colors.END}")
-    print(f"{Colors.HEADER}{Colors.BOLD}{text.center(70)}{Colors.END}")
-    print(f"{Colors.HEADER}{Colors.BOLD}{'=' * 70}{Colors.END}\n")
+MIN_PYTHON = (3, 10)
+STOP_TIMEOUT = 25  # a clean shutdown takes about 10 seconds
+REQUIRED_MODULES = {  # import name -> package name
+    "twisted": "twisted", "OpenSSL": "pyopenssl", "service_identity": "service_identity",
+    "psutil": "psutil", "scapy": "scapy", "bcrypt": "bcrypt", "watchdog": "watchdog",
+    "requests": "requests", "yaml": "pyyaml", "fastapi": "fastapi", "uvicorn": "uvicorn",
+    "pydantic": "pydantic",
+}
 
+HELP = """BlackBoT Launcher
 
-def print_success(text: str):
-    print(f"{Colors.GREEN}✅ {text}{Colors.END}")
+Usage: python3 Launcher.py [command] [bot]
 
+  (no command)             Open the menu
+  status                   Show every bot: running or stopped, uptime, autostart
+  start [bot]              Start a bot
+  stop [bot]               Stop a bot (autostart leaves it stopped)
+  restart [bot]            Stop and start a bot
+  logs [bot]               Show the last lines of a bot's log
+  autostart [bot]          Show whether a bot comes back after a reboot or crash
+  autostart on|off [bot]   Turn that on or off
+  manager [args]           Create, edit and delete bots
+  setup                    Create the environment and install the packages
+  repair                   Reinstall every package
+  validate                 Check the installation
 
-def print_warning(text: str):
-    print(f"{Colors.WARNING}⚠️  {text}{Colors.END}")
-
-
-def print_error(text: str):
-    print(f"{Colors.RED}❌ {text}{Colors.END}")
-
-
-def print_info(text: str):
-    print(f"{Colors.BLUE}💡 {text}{Colors.END}")
-
-
-class HybridBlackBotLauncher:
-    """
-    Hybrid launcher that combines:
-    1. Unified BlackBoT Manager (configuration & multi-instance)
-    2. Enhanced environment setup (venv, deps, validation)
-    3. One-time migration from legacy settings.py to instances/* via migrate.py
-    """
-
-    def __init__(self, base_dir: str = "."):
-        self.base_dir = Path(base_dir).resolve()
-        self.requirements_file = self.base_dir / "requirements.txt"
-
-        possible_venvs = ["environment", ".venv", "venv"]
-        self.venv_dir = None
-        for name in possible_venvs:
-            candidate = self.base_dir / name
-            if candidate.exists():
-                self.venv_dir = candidate
-                break
-        if self.venv_dir is None:
-            # Default: .venv (mai „standard” și în IDE-uri)
-            self.venv_dir = self.base_dir / ".venv"
-
-        if os.name == "nt":  # Windows
-            self.venv_bin = self.venv_dir / "Scripts"
-            self.python_exec = self.venv_bin / "python.exe"
-            self.pip_exec = self.venv_bin / "pip.exe"
-        else:  # Linux/macOS
-            self.venv_bin = self.venv_dir / "bin"
-            self.python_exec = self.venv_bin / "python"
-            self.pip_exec = self.venv_bin / "pip"
-
-        # Detect available systems
-        self.has_unified_manager = (self.base_dir / "Manager.py").exists()
-        self.has_blackbot = (self.base_dir / "BlackBoT.py").exists()
-
-        # Required and optional packages
-        self.required_packages = [
-            "twisted",
-            "pyopenssl",
-            "service_identity",
-            "psutil",
-            "scapy",
-            "bcrypt",
-            "watchdog",
-            "requests",
-            "pyyaml" ,
-            "fastapi",
-            "uvicorn",
-            "pydantic"
-        ]
-        self.optional_packages = [
-            "python-dotenv",  # Enhanced .env support
-        ]
-        print_info(f"🔧 Hybrid BlackBoT Launcher initialized")
-        print_info(f"📁 Base directory: {self.base_dir}")
-        print_info(f"🤖 Unified manager: {'✅' if self.has_unified_manager else '❌'}")
-        print_info(f"🐍 Virtual env: {'✅' if self.venv_dir.exists() else '❌'} ({self.venv_dir})")
-
-    # -------------------------------------------------------------------------
-    # ENVIRONMENT SETUP
-    # -------------------------------------------------------------------------
-    def check_python_environment(self) -> bool:
-        """Check and setup Python environment like enhanced run script"""
-        print_info("🐍 Checking Python environment...")
-
-        # Check Python version
-        if sys.version_info < (3, 8):
-            print_error(f"Python 3.8+ required, found {sys.version_info.major}.{sys.version_info.minor}")
-            return False
-        print_success(f"Python {sys.version_info.major}.{sys.version_info.minor} ✓")
-
-        # Check for venv module
-        try:
-            import venv  # noqa: F401
-            print_success("venv module available")
-        except ImportError:
-            if os.name == "posix":
-                print_warning("venv module not available, attempting to install...")
-                try:
-                    subprocess.run(
-                        ["sudo", "apt", "install", "-y", "python3-venv"],
-                        check=True,
-                        capture_output=True
-                    )
-                    print_success("python3-venv installed successfully")
-                except subprocess.CalledProcessError:
-                    print_error("Failed to install python3-venv")
-                    return False
-            else:
-                print_error("venv module not available and cannot auto-install on this platform")
-                return False
-
-        return True
-
-    def setup_virtual_environment(self) -> bool:
-        """Setup virtual environment"""
-        print_info("📦 Setting up virtual environment...")
-
-        # Create venv if not exists
-        if not self.venv_dir.exists():
-            print_info(f"Creating virtual environment at {self.venv_dir} ...")
-            try:
-                subprocess.run([sys.executable, "-m", "venv", str(self.venv_dir)],
-                               check=True, capture_output=True)
-                print_success("Virtual environment created")
-            except subprocess.CalledProcessError as e:
-                print_error(f"Failed to create virtual environment: {e}")
-                return False
-        else:
-            print_success(f"Virtual environment already exists at {self.venv_dir}")
-
-        # Verify executables exist
-        if not self.python_exec.exists() or not self.pip_exec.exists():
-            print_error("Virtual environment seems corrupted (python/pip not found)")
-            return False
-
-        return True
-
-
-    def install_packages(self, force_reinstall: bool = False) -> bool:
-        """Install packages from requirements.txt using ensure_packages"""
-
-        print_info("📦 Checking and installing packages from requirements.txt...")
-
-        # Upgrade pip first
-        try:
-            subprocess.run([str(self.pip_exec), "install", "--upgrade", "pip"],
-                           check=True, capture_output=True)
-            print_success("pip upgraded")
-        except subprocess.CalledProcessError:
-            print_warning("Could not upgrade pip")
-
-        # Verifică că requirements.txt există
-        if not self.requirements_file.exists():
-            print_error(f"❌ requirements.txt not found at {self.requirements_file}")
-            print_info("Creating minimal requirements.txt...")
-
-            # Creează requirements.txt minimal dacă lipsește
-            minimal_requirements = """# BlackBoT Requirements
-twisted~=24.11.0
-pyopenssl
-service_identity
-psutil~=7.0.0
-scapy~=2.6.1
-bcrypt~=4.3.0
-watchdog~=6.0.0
-requests~=2.32.4
-pyyaml
+[bot] can be left out when you have only one.
 """
-            with open(self.requirements_file, 'w') as f:
-                f.write(minimal_requirements)
-            print_success(f"✅ Created {self.requirements_file}")
 
-        # Import ensure_packages
+
+# ───────────────────────────── output ─────────────────────────────
+
+if os.name == "nt":
+    os.system("")  # turns on colour codes in the Windows console
+
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except AttributeError:
+        pass
+
+USE_COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+UNICODE = (sys.stdout.encoding or "").lower().replace("-", "") == "utf8"
+
+
+def paint(text: str, code: str) -> str:
+    return f"\033[{code}m{text}\033[0m" if USE_COLOR else text
+
+
+def green(text): return paint(text, "32")
+def yellow(text): return paint(text, "33")
+def red(text): return paint(text, "31")
+def dim(text): return paint(text, "2")
+def bold(text): return paint(text, "1")
+
+
+OK, WARN, FAIL, DOT_ON, DOT_OFF, LINE = "✓!✗●○─" if UNICODE else "+!x*o-"
+
+
+def say_ok(text): print(f"  {green(OK)} {text}")
+def say_warn(text): print(f"  {yellow(WARN)} {text}")
+def say_fail(text): print(f"  {red(FAIL)} {text}")
+def say(text=""): print(f"    {text}" if text else "")
+
+
+def title(text):
+    print(f"\n  {bold(text)}\n  {dim(LINE * max(20, min(60, shutil.get_terminal_size().columns - 4)))}")
+
+
+def ask(question: str, default: str = "") -> str:
+    """Empty answer means default. Ctrl+D and Ctrl+C go up to the caller."""
+    return input(f"  {question} ").strip() or default
+
+
+def ask_yes(question: str, default: bool) -> bool:
+    try:
+        answer = ask(f"{question} [{'Y/n' if default else 'y/N'}]").lower()
+    except EOFError:  # nobody there to answer
+        print()
+        return False
+    return default if not answer else answer in ("y", "yes")
+
+
+def duration(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    days, hours, minutes = minutes // 1440, minutes % 1440 // 60, minutes % 60
+    if days:
+        return f"{days}d {hours}h"
+    return f"{hours}h {minutes}m" if hours else f"{minutes}m"
+
+
+# ───────────────────────────── environment ─────────────────────────────
+
+class Launcher:
+    def __init__(self):
+        names = ("environment", ".venv", "venv")
+        self.venv_dir = next((BASE_DIR / n for n in names if (BASE_DIR / n).is_dir()), BASE_DIR / ".venv")
+        bin_dir = self.venv_dir / ("Scripts" if os.name == "nt" else "bin")
+        self.python = bin_dir / ("python.exe" if os.name == "nt" else "python")
+        self.requirements = BASE_DIR / "requirements.txt"
+
+    @property
+    def ready(self) -> bool:
+        return self.python.exists()
+
+    def version(self) -> str:
         try:
-            # Adaugă core la path dacă nu e deja
-            core_path = self.base_dir / "core"
-            if core_path.exists():
-                import sys
-                sys.path.insert(0, str(self.base_dir))
+            return (BASE_DIR / "VERSION").read_text(encoding="utf-8").strip()
+        except OSError:
+            return "unknown"
 
-            from core.deps import ensure_packages
-        except ImportError:
-            # Fallback la deps.py în root
-            try:
-                import sys
-                sys.path.insert(0, str(self.base_dir))
-                from deps import ensure_packages
-            except ImportError:
-                print_error("❌ Could not import ensure_packages from deps.py")
-                print_error("   Make sure deps.py exists in project root or core/")
-                return False
-
-        # Instalează pachete din requirements.txt
-        ok, details = ensure_packages(
-            requirements_file=str(self.requirements_file),
-            python_exec=str(self.python_exec),
-            cwd=str(self.base_dir)
-        )
-
-        if ok:
-            print_success(f"✅ Total packages checked: {details['total']}")
-
-            if details['newly_installed']:
-                installed_count = len(details['newly_installed'])
-                print_success(f"✅ Installed {installed_count} packages:")
-                # Arată primele 10
-                for pkg in details['newly_installed'][:10]:
-                    print_success(f"   • {pkg}")
-                if installed_count > 10:
-                    print_success(f"   ... and {installed_count - 10} more")
-
-            if details['already_installed']:
-                print_success(f"✅ Already available: {len(details['already_installed'])} packages")
-
-            print_success("All packages installed successfully! 🎉")
-            return True
-        else:
-            # Partial success - some failed
-            print_warning(f"⚠️ Checked {details['total']} packages from requirements.txt")
-
-            if details['already_installed']:
-                print_success(f"✅ Available: {len(details['already_installed'])} packages")
-
-            if details['newly_installed']:
-                installed_count = len(details['newly_installed'])
-                print_success(f"✅ Installed {installed_count} packages:")
-                for pkg in details['newly_installed'][:10]:
-                    print_success(f"   • {pkg}")
-                if installed_count > 10:
-                    print_success(f"   ... and {installed_count - 10} more")
-
-            if details['failed']:
-                failed_count = len(details['failed'])
-                print_error(f"❌ Failed to install {failed_count} packages:")
-                for pkg in details['failed'][:10]:
-                    print_error(f"   • {pkg}")
-                if failed_count > 10:
-                    print_error(f"   ... and {failed_count - 10} more")
-
-                if details['error_message']:
-                    print_error(f"   Error: {details['error_message'][:200]}")
-
-                print_error("Some packages failed to install!")
-                print_info("You can:")
-                print_info("  1. Check pip/permissions")
-                print_info("  2. Install manually: pip install <package>")
-                print_info("  3. Continue anyway (some features may not work)")
-
-                # Întreabă user dacă vrea să continue
-                response = input("Continue anyway? [y/N]: ").strip().lower()
-                if response != 'y':
-                    return False
-
-            print_warning("Continuing with partial installation...")
-            return True
-
-    def validate_blackbot_installation(self) -> bool:
-        """Validate BlackBoT installation and configuration"""
-        print_info("🔍 Validating BlackBoT installation...")
-
-        # Check for BlackBoT.py
-        if not self.has_blackbot:
-            print_error("BlackBoT.py not found!")
-            return False
-        print_success("BlackBoT.py found")
-
-        # Check if unified manager is available
-        if not self.has_unified_manager:
-            print_warning("Unified manager not found - will use basic direct mode")
-        else:
-            print_success("Unified manager available")
-
-        # Check configuration files
-        config_files = [".env", "settings.py", "instances.json"]
-        config_found = any((self.base_dir / f).exists() for f in config_files)
-
-        if config_found:
-            print_success("Configuration files found")
-        else:
-            print_warning("No configuration files found - will need setup")
-
-        # Test import of critical modules
-        try:
-            result = subprocess.run(
-                [
-                    str(self.python_exec),
-                    "-c",
-                    "import twisted, psutil, bcrypt; print('Core modules OK')"
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10
-            )
-
-            if result.returncode == 0:
-                print_success("Core modules import successfully")
-            else:
-                print_error(f"Module import failed: {result.stderr}")
-                return False
-
-        except subprocess.TimeoutExpired:
-            print_error("Module import test timed out")
-            return False
-        except Exception as e:
-            print_error(f"Module import test failed: {e}")
-            return False
-
-        return True
-
-    def _venv_path_in_env(self, env: dict) -> dict:
-        """Helper: injectează calea spre venv în PATH, cross-platform."""
-        old_path = env.get("PATH", "")
-        new_path = f"{self.venv_bin}{os.pathsep}{old_path}"
-        env["PATH"] = new_path
+    def _venv_env(self) -> dict:
+        env = os.environ.copy()
+        env["PATH"] = f"{self.python.parent}{os.pathsep}{env.get('PATH', '')}"
         env["VIRTUAL_ENV"] = str(self.venv_dir)
         return env
 
-    # -------------------------------------------------------------------------
-    # MANAGER / INSTANCES
-    # -------------------------------------------------------------------------
-    def launch_unified_manager(self, args: List[str] = None) -> bool:
-        """Launch unified manager in virtual environment"""
-        if not self.has_unified_manager:
-            print_error("Unified manager not available")
+    def setup(self) -> bool:
+        title("Setup")
+        if not self.ready and not self._create_venv():
             return False
+        say_ok(f"Environment: {self.venv_dir.name}")
 
-        print_info("🚀 Launching Unified BlackBoT Manager...")
-
-        try:
-            cmd = [str(self.python_exec), "Manager.py"]
-            if args:
-                cmd.extend(args)
-
-            env = os.environ.copy()
-            env = self._venv_path_in_env(env)
-
-            result = subprocess.run(cmd, env=env, cwd=self.base_dir)
-            return result.returncode == 0
-
-        except Exception as e:
-            print_error(f"Failed to launch unified manager: {e}")
+        say("Installing missing packages. The first time this can take a few minutes.")
+        from core.deps import ensure_packages
+        done, details = ensure_packages(requirements_file=str(self.requirements),
+                                        python_exec=str(self.python), cwd=str(BASE_DIR))
+        if details["newly_installed"]:
+            say_ok(f"Installed {len(details['newly_installed'])}: {', '.join(details['newly_installed'])}")
+        if not done:
+            say_fail(f"Not installed: {', '.join(details['failed'])}")
+            if details["error_message"]:
+                say(details["error_message"].splitlines()[-1][:200])
             return False
+        return self._check_modules()
 
-    def start_instance_with_dependencies(self, instance_name: str, background: bool = True) -> bool:
-        """Start instance ensuring all dependencies are installed"""
-        print_info(f"🚀 Starting instance '{instance_name}' with dependency check...")
-
-        # Load instance configuration if unified manager is available
-        instance_config = None
-        if self.has_unified_manager:
-            try:
-                registry_file = self.base_dir / "instances.json"
-                if registry_file.exists():
-                    with open(registry_file, 'r', encoding='utf-8') as f:
-                        registry = json.load(f)
-
-                    instances = registry.get('instances', {})
-                    if instance_name in instances:
-                        instance_config = instances[instance_name]
-                        print_success(f"Loaded configuration for instance '{instance_name}'")
-            except Exception as e:
-                print_warning(f"Could not load instance config: {e}")
-
-        # Prepare environment
-        env = os.environ.copy()
-        env['BLACKBOT_INSTANCE_NAME'] = instance_name
-        env = self._venv_path_in_env(env)
-
-        # Load instance-specific environment if available
-        if instance_config and 'config_file' in instance_config:
-            env_file = self.base_dir / instance_config['config_file']
-            if env_file.exists():
-                print_info(f"Loading environment from {instance_config['config_file']}")
-                try:
-                    with open(env_file, 'r', encoding='utf-8', errors='replace') as f:
-                        for line in f:
-                            line = line.strip()
-                            if line and not line.startswith('#') and '=' in line:
-                                key, value = line.split('=', 1)
-                                env[key.strip()] = value.strip().strip('"\'')
-                except Exception as e:
-                    print_warning(f"Error loading .env file: {e}")
-
-        # Choose startup method
-        startup_options = ["BlackBoT.py"]
-        startup_file = None
-
-        for option in startup_options:
-            if (self.base_dir / option).exists():
-                startup_file = option
-                break
-
-        if not startup_file:
-            print_error("No startup file found (BlackBoT.py)")
-            return False
-
-        try:
-            cmd = [str(self.python_exec), startup_file]
-
-            if background:
-                # Create log directory
-                if instance_config and 'log_file' in instance_config:
-                    log_file = self.base_dir / instance_config['log_file']
-                    log_file.parent.mkdir(parents=True, exist_ok=True)
-                else:
-                    log_file = self.base_dir / "logs" / f"{instance_name}.log"
-                    log_file.parent.mkdir(parents=True, exist_ok=True)
-
-                print_info(f"Starting in background, logging to {log_file}")
-
-                # pe Windows folosim pythonw dacă există
-                python_exec = sys.executable
-                if os.name == "nt" and python_exec.lower().endswith("python.exe"):
-                    candidate = python_exec[:-len("python.exe")] + "pythonw.exe"
-                    if os.path.exists(candidate):
-                        python_exec = candidate
-                cmd_bg = [python_exec] + cmd[1:]
-
-                if os.name == "nt":
-                    creationflags = 0
-                    creationflags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                    creationflags |= getattr(subprocess, "DETACHED_PROCESS", 0)
-                    creationflags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
-
-                    with open(log_file, 'a', encoding='utf-8', errors='replace') as f:
-                        process = subprocess.Popen(
-                            cmd_bg,
-                            cwd=self.base_dir,
-                            env=env,
-                            stdout=f,
-                            stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL,
-                            creationflags=creationflags,
-                            close_fds=True,
-                        )
-                else:
-                    with open(log_file, 'a', encoding='utf-8', errors='replace') as f:
-                        process = subprocess.Popen(
-                            cmd_bg,
-                            cwd=self.base_dir,
-                            env=env,
-                            stdout=f,
-                            stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL,
-                            start_new_session=True,
-                            close_fds=True,
-                        )
-
-                # Save PID (fallback-only; Manager gestionează PID-urile sale)
-                if instance_config and 'pid_file' in instance_config:
-                    pid_file = self.base_dir / instance_config['pid_file']
-                else:
-                    pid_file = self.base_dir / f"{instance_name}.pid"
-
-                pid_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(pid_file, 'w', encoding='utf-8', errors='replace') as f:
-                    f.write(str(process.pid))
-
-                print_success(f"Instance '{instance_name}' started (PID: {process.pid})")
-                print_info(f"📋 Log file: {log_file}")
-
-                if os.name == "nt":
-                    from pathlib import Path as _P
-                    py_cmd = _P(sys.executable).name or "python"
-                    this_script = _P(sys.argv[0]).name
-                    print_info(f"🛑 Stop with: {py_cmd} {this_script} stop {instance_name}")
-                else:
-                    print_info(f"🛑 Stop with: kill {process.pid}")
-
-                return True
-            else:
-                # Foreground execution
-                print_info(f"Starting instance '{instance_name}' in foreground...")
-                result = subprocess.run(cmd, env=env, cwd=self.base_dir)
-                return result.returncode == 0
-
-        except Exception as e:
-            print_error(f"Failed to start instance '{instance_name}': {e!r}")
-            return False
-
-    # -------------------------------------------------------------------------
-    # MENIU INTERACTIV
-    # -------------------------------------------------------------------------
-    def show_main_menu(self):
-        """Show main hybrid launcher menu"""
-        while True:
-            print_header("🔥 Hybrid BlackBoT Launcher")
-
-            print(f"{Colors.BOLD}System Status:{Colors.END}")
-            print(f"   📁 Directory: {self.base_dir}")
-            print(f"   🐍 Virtual Env: {'✅' if self.venv_dir.exists() else '❌'} ({self.venv_dir})")
-            print(f"   🤖 Unified Manager: {'✅' if self.has_unified_manager else '❌'}")
-            print(f"   📄 BlackBoT.py: {'✅' if self.has_blackbot else '❌'}")
-            print()
-
-            print(f"{Colors.BOLD}Available Options:{Colors.END}")
-            print("  1. 🔧 Setup Environment (dependencies, venv, packages)")
-            print("  2. 🎛️  Unified Manager (configuration, multi-instance)")
-            print("  3. 🔍 Validate Installation (check everything)")
-            print("  4. 📦 Force Reinstall Packages")
-            print("  5. 🎯 Start Specific Instance (with dep check)")
-            print("  6. 📊 System Information")
-            print("  7. ❌ Exit")
-
-            try:
-                choice = input(f"\n{Colors.CYAN}Choose option [1-8]: {Colors.END}").strip()
-
-                if choice == "1":
-                    self.setup_complete_environment()
-                elif choice == "2":
-                    if self.has_unified_manager:
-                        if not self.venv_dir.exists():
-                            print_warning("Virtual environment not set up!")
-                            if input(f"{Colors.CYAN}Set up environment first? [Y/n]: {Colors.END}").lower() != 'n':
-                                self.setup_complete_environment()
-                        self.launch_unified_manager()
-                    else:
-                        print_error("Unified manager not available")
-                elif choice == "3":
-                    self.validate_complete_installation()
-                elif choice == "4":
-                    if self.venv_dir.exists():
-                        self.install_packages(force_reinstall=True)
-                    else:
-                        print_error("Virtual environment not set up")
-                elif choice == "5":
-                    self.start_instance_interactive()
-                elif choice == "6":
-                    self.show_system_information()
-                elif choice == "7":
-                    print_info("Goodbye!")
-                    break
-                else:
-                    print_warning("Invalid choice")
-
-            except KeyboardInterrupt:
-                print(f"\n{Colors.WARNING}Exiting...{Colors.END}")
-                break
-            except Exception as e:
-                print_error(f"Error: {e}")
-
-            if choice != "8":
-                input(f"\n{Colors.CYAN}Press Enter to continue...{Colors.END}")
-
-    # -------------------------------------------------------------------------
-    # HIGH-LEVEL OPS
-    # -------------------------------------------------------------------------
-    def setup_complete_environment(self) -> bool:
-        """Complete environment setup combining all checks"""
-        print_header("🔧 Complete Environment Setup")
-
-        print_info("Starting comprehensive environment setup...")
-        print_info("This will ensure all dependencies, virtual environment, and packages are ready")
-        print()
-
-        # Step 1: Check Python
-        if not self.check_python_environment():
-            print_error("Python environment check failed")
-            return False
-
-        # Step 2: Setup virtual environment
-        if not self.setup_virtual_environment():
-            print_error("Virtual environment setup failed")
-            return False
-
-        # Step 3: Install packages
-        if not self.install_packages():
-            print_error("Package installation failed")
-            return False
-
-        # Step 4: Validate installation
-        if not self.validate_blackbot_installation():
-            print_error("BlackBoT validation failed")
-            return False
-
-        print_success("🎉 Complete environment setup finished successfully!")
-        print_info("You can now use any launch method with confidence")
-        return True
-
-    def validate_complete_installation(self) -> bool:
-        """Comprehensive installation validation"""
-        print_header("🔍 Complete Installation Validation")
-
-        all_good = True
-
-        print_info("Checking Python environment...")
-        if self.check_python_environment():
-            print_success("✅ Python environment OK")
-        else:
-            print_error("❌ Python environment issues")
-            all_good = False
-
-        print_info("Checking virtual environment...")
-        if self.venv_dir.exists() and self.python_exec.exists():
-            print_success("✅ Virtual environment OK")
-        else:
-            print_error("❌ Virtual environment issues")
-            all_good = False
-
-        print_info("Checking packages...")
-        missing = []
-        for package in self.required_packages:
-            try:
-                result = subprocess.run(
-                    [str(self.pip_exec), "show", package],
-                    capture_output=True,
-                    text=True
-                )
-                if result.returncode != 0:
-                    missing.append(package)
-            except Exception:
-                missing.append(package)
-
-        if missing:
-            print_error(f"❌ Missing packages: {', '.join(missing)}")
-            all_good = False
-        else:
-            print_success("✅ All packages installed")
-
-        print_info("Checking BlackBoT installation...")
-        if self.validate_blackbot_installation():
-            print_success("✅ BlackBoT installation OK")
-        else:
-            print_error("❌ BlackBoT installation issues")
-            all_good = False
-
-        print_info("Checking configuration...")
-        config_files = ["instances.json"]
-        configs_found = [(f, (self.base_dir / f).exists()) for f in config_files]
-
-        for config_file, exists in configs_found:
-            if exists:
-                print_success(f"✅ {config_file} found")
-            else:
-                print_warning(f"⚠️ {config_file} not found")
-
-        print()
-        if all_good:
-            print_success("🎉 All validation checks passed!")
-            print_info("Your BlackBoT installation is ready for production")
-        else:
-            print_warning("⚠️ Some validation checks failed")
-            print_info("Run 'Setup Environment' to fix issues")
-
-        return all_good
-
-    def start_instance_interactive(self):
-        """Interactive instance starting"""
-        print_header("🎯 Start Specific Instance")
-
-        instances = []
-        if self.has_unified_manager and (self.base_dir / "instances.json").exists():
-            try:
-                with open(self.base_dir / "instances.json", 'r', encoding='utf-8') as f:
-                    registry = json.load(f)
-                instances = list(registry.get('instances', {}).keys())
-            except Exception:
-                pass
-
-        if instances:
-            print_info("Available instances:")
-            for i, instance in enumerate(instances, 1):
-                print(f"  {i}. {instance}")
-
-            try:
-                choice = int(input(f"{Colors.CYAN}Choose instance [1-{len(instances)}]: {Colors.END}"))
-                if 1 <= choice <= len(instances):
-                    instance_name = instances[choice - 1]
-                else:
-                    print_error("Invalid choice")
-                    return
-            except (ValueError, KeyboardInterrupt):
-                print_warning("Operation cancelled")
-                return
-        else:
-            instance_name = input(f"{Colors.CYAN}Instance name [main]: {Colors.END}").strip()
-            if not instance_name:
-                instance_name = "main"
-
-        background = input(f"{Colors.CYAN}Start in background? [Y/n]: {Colors.END}").lower() != 'n'
-
-        self.start_instance_with_dependencies(instance_name, background)
-
-    def show_system_information(self):
-        """Show detailed system information"""
-        print_header("📊 System Information")
-
-        print(f"{Colors.BOLD}Environment:{Colors.END}")
-        print(f"  📁 Base Directory: {self.base_dir}")
-        print(
-            f"  🐍 Python: {sys.executable} (v{sys.version_info.major}."
-            f"{sys.version_info.minor}.{sys.version_info.micro})"
-        )
-        print(
-            f"  🎯 Virtual Env: {self.venv_dir} "
-            f"({'exists' if self.venv_dir.exists() else 'missing'})"
-        )
-        print()
-
-        print(f"{Colors.BOLD}Available Components:{Colors.END}")
-        print(f"  📄 BlackBoT.py: {'✅' if self.has_blackbot else '❌'}")
-        print(f"  🤖 Unified Manager: {'✅' if self.has_unified_manager else '❌'}")
-        print()
-
-        print(f"{Colors.BOLD}Configuration Files:{Colors.END}")
-        config_files = ["instances.json"]
-        for config_file in config_files:
-            exists = (self.base_dir / config_file).exists()
-            print(f"  📄 {config_file}: {'✅' if exists else '❌'}")
-
-        print()
-
-        print(f"{Colors.BOLD}Package Status:{Colors.END}")
-        if self.venv_dir.exists():
-            for package in self.required_packages:
-                try:
-                    result = subprocess.run(
-                        [str(self.pip_exec), "show", package],
-                        capture_output=True,
-                        text=True
-                    )
-                    if result.returncode == 0:
-                        lines = result.stdout.split('\n')
-                        version = "unknown"
-                        for line in lines:
-                            if line.startswith("Version:"):
-                                version = line.split(":", 1)[1].strip()
-                                break
-                        print(f"  📦 {package}: ✅ v{version}")
-                    else:
-                        print(f"  📦 {package}: ❌")
-                except Exception:
-                    print(f"  📦 {package}: ❌")
-        else:
-            print("  ⚠️ Virtual environment not set up")
-
-
-def main():
-    """Main entry point"""
-    if not Path("BlackBoT.py").exists():
-        print_error("BlackBoT.py not found!")
-        print_error("Please run this script from the BlackBoT directory")
+    def _create_venv(self) -> bool:
+        existed = self.venv_dir.exists()
+        say(f"Creating the environment in {self.venv_dir.name} ...")
+        result = subprocess.run([sys.executable, "-m", "venv", str(self.venv_dir)], capture_output=True, text=True)
+        if result.returncode == 0 and self.ready:
+            return True
+        say_fail("The environment could not be created.")
+        output = (result.stderr + result.stdout).strip()
+        if "ensurepip" in output or "No module named venv" in output:
+            say("Python's venv module is missing. On Debian or Ubuntu run this, then setup again:")
+            say("  sudo apt install python3-venv")
+        elif output:
+            say(output.splitlines()[-1][:200])
+        if not existed:
+            shutil.rmtree(self.venv_dir, ignore_errors=True)  # half-made, it would look ready next time
         return False
 
-    launcher = HybridBlackBotLauncher()
+    def repair(self) -> bool:
+        title("Repair")
+        if not self.ready:
+            return self.setup()
+        say("Reinstalling every package. This can take a few minutes.")
+        result = subprocess.run([str(self.python), "-m", "pip", "install", "--force-reinstall",
+                                 "-r", str(self.requirements)], capture_output=True, text=True, cwd=BASE_DIR)
+        if result.returncode != 0:
+            say_fail("Reinstall failed; the installed packages were kept.")
+            say((result.stderr.strip().splitlines() or ["unknown error"])[-1][:200])
+            return False
+        say_ok("Packages reinstalled. Restart your bots to use them.")
+        return self._check_modules()
 
-    if len(sys.argv) > 1:
-        command = sys.argv[1].lower()
+    def _check_modules(self) -> bool:
+        code = ("import importlib.util as u, sys\n"
+                "print(' '.join(m for m in sys.argv[1:] if u.find_spec(m) is None))")
+        result = subprocess.run([str(self.python), "-c", code, *REQUIRED_MODULES], capture_output=True, text=True)
+        if result.returncode != 0:
+            say_fail("The environment's Python does not run. Use repair, or delete "
+                     f"{self.venv_dir.name} and run setup.")
+            return False
+        missing = [REQUIRED_MODULES[m] for m in result.stdout.split()]
+        if missing:
+            say_fail(f"Missing packages: {', '.join(missing)}")
+            return False
+        say_ok("All required packages are installed")
+        return True
 
-        if command == "setup":
-            return launcher.setup_complete_environment()
-        elif command == "validate":
-            return launcher.validate_complete_installation()
-        elif command == "manager":
-            return launcher.launch_unified_manager(sys.argv[2:] if len(sys.argv) > 2 else None)
-        elif command == "start":
-            instance = sys.argv[2] if len(sys.argv) > 2 else "main"
-            return launcher.start_instance_with_dependencies(instance)
-        elif command == "smart":
-            launcher.smart_start()
-            return True
-        elif command in ["help", "--help", "-h"]:
-            print(f"""Hybrid BlackBoT Launcher
-
-Usage: {sys.argv[0]} [command] [options]
-
-Commands:
-  setup              Set up complete environment (venv, packages, validation)
-  validate           Validate complete installation
-  manager [args]     Launch unified manager with optional arguments
-  start [instance]   Start specific instance with dependency checking
-  smart              Auto-detect and use best launch method
-  help               Show this help
-
-Examples:
-  {sys.argv[0]} setup                # Complete environment setup
-  {sys.argv[0]} manager list         # Launch manager and list instances
-  {sys.argv[0]} start gamebot        # Start gamebot instance with dep check
-  {sys.argv[0]} smart                # Auto-detect best method
-
-Interactive mode: {sys.argv[0]} (no arguments)
-""")
+    def validate(self) -> bool:
+        title("Installation check")
+        good = True
+        for name in ("BlackBoT.py", "Manager.py", "requirements.txt"):
+            if not (BASE_DIR / name).exists():
+                say_fail(f"{name} is missing")
+                good = False
+        if not self.ready:
+            say_fail("The environment is not set up yet. Run: python3 Launcher.py setup")
+            return False
+        say_ok(f"Environment: {self.venv_dir.name}")
+        good = self._check_modules() and good
+        bots = self.bots()
+        if bots:
+            say_ok(f"Bots: {', '.join(bots)}")
         else:
-            print_error(f"Unknown command: {command}")
-            print_info(f"Use '{sys.argv[0]} help' for available commands")
-    else:
-        launcher.show_main_menu()
+            say_warn("No bots yet. Create one with: python3 Launcher.py manager create")
+        return good
 
-    return True
+    def manager(self, args=()) -> bool:
+        if not self.ready:
+            say_fail("Run setup first: python3 Launcher.py setup")
+            return False
+        return subprocess.run([str(self.python), "Manager.py", *args], env=self._venv_env(), cwd=BASE_DIR).returncode == 0
+
+    # ───────────────────────── bots ─────────────────────────
+
+    def _registry(self) -> dict:
+        try:
+            with open(BASE_DIR / "instances.json", encoding="utf-8") as f:
+                return json.load(f).get("instances", {})
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            say_warn(f"instances.json could not be read: {e}")
+            return {}
+
+    def bots(self) -> list:
+        """Registered bots, plus folders that have a configuration but are not in the registry."""
+        names = list(self._registry())
+        folder = BASE_DIR / "instances"
+        if folder.is_dir():
+            names += sorted(p.name for p in folder.iterdir() if (p / ".env").is_file() and p.name not in names)
+        return names
+
+    def _path(self, name: str, key: str, default: str) -> Path:
+        return BASE_DIR / (self._registry().get(name, {}).get(key) or default)
+
+    def log_path(self, name: str) -> Path:
+        return self._path(name, "log_file", f"instances/{name}/logs/{name}.log")
+
+    def pick(self, name, action: str):
+        """The bot to act on, or None after explaining what is wrong."""
+        bots = self.bots()
+        if name:
+            match = [b for b in bots if b.lower() == name.lower()]
+            if match:
+                return match[0]
+            say_fail(f"There is no bot called '{name}'.")
+        elif len(bots) == 1:
+            return bots[0]
+        elif bots:
+            say_fail(f"Which bot? Use: python3 Launcher.py {action} <bot>")
+        if bots:
+            say(f"Your bots: {', '.join(bots)}")
+        else:
+            say_warn("No bots yet. Create one with: python3 Launcher.py manager create")
+        return None
+
+    def start(self, name: str) -> bool:
+        ctl.instance_dir(BASE_DIR, name).mkdir(parents=True, exist_ok=True)
+        with ctl.start_lock(BASE_DIR, name):
+            running = ctl.find_processes(BASE_DIR, name)
+            if running:
+                say_ok(f"{name} is already running (PID {running[0].pid})")
+                return True
+            ctl.clear_stopped(BASE_DIR, name)
+            return self._launch(name)
+
+    def _launch(self, name: str) -> bool:
+        env = self._venv_env()
+        env_file = self._path(name, "config_file", f"instances/{name}/.env")
+        try:
+            for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    env[key.strip()] = value.strip().strip("\"'")
+        except OSError as e:
+            say_fail(f"{name} has no readable configuration: {e}")
+            return False
+        env["BLACKBOT_INSTANCE_NAME"] = name
+
+        log = self.log_path(name)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        options = {"start_new_session": True}
+        python = self.python
+        if os.name == "nt":
+            options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+                       | subprocess.CREATE_NO_WINDOW}
+            if python.with_name("pythonw.exe").exists():
+                python = python.with_name("pythonw.exe")
+
+        with open(log, "a", encoding="utf-8") as out, open(log, encoding="utf-8", errors="replace") as reader:
+            reader.seek(0, os.SEEK_END)
+            process = subprocess.Popen([str(python), "BlackBoT.py"], cwd=BASE_DIR, env=env, stdout=out,
+                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, close_fds=True, **options)
+            pid_file = self._path(name, "pid_file", f"instances/{name}/{name}.pid")
+            pid_file.write_text(str(process.pid), encoding="utf-8")
+            say(f"Starting {name} ...")
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                say_ok(f"{name} is running (PID {process.pid})")
+                say(dim(f"Log: {log.relative_to(BASE_DIR) if log.is_relative_to(BASE_DIR) else log}"))
+                return True
+            say_fail(f"{name} stopped right after starting. Its last messages:")
+            for line in reader.read().strip().splitlines()[-12:]:
+                say(dim(line[:200]))
+            return False
+
+    def stop(self, name: str) -> bool:
+        import psutil
+
+        ctl.mark_stopped(BASE_DIR, name)
+        running = ctl.find_processes(BASE_DIR, name)
+        if not running:
+            say_ok(f"{name} is not running")
+            return True
+        say(f"Stopping {name}. This takes about 10 seconds ...")
+        for process in running:
+            try:
+                process.terminate()
+            except psutil.NoSuchProcess:
+                pass
+        _, alive = psutil.wait_procs(running, timeout=STOP_TIMEOUT)
+        for process in alive:
+            say_warn(f"PID {process.pid} did not answer and was closed by force")
+            process.kill()
+        if psutil.wait_procs(alive, timeout=5)[1]:
+            say_fail(f"{name} could not be stopped")
+            return False
+        say_ok(f"{name} is stopped")
+        return True
+
+    def restart(self, name: str) -> bool:
+        return self.stop(name) and self.start(name)
+
+    def check(self, name: str) -> bool:
+        """Run by cron. Silent unless the bot has to be started."""
+        if name not in self.bots() or ctl.is_marked_stopped(BASE_DIR, name) or ctl.find_processes(BASE_DIR, name):
+            return True
+        print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {name} was not running")
+        return self.start(name)
+
+    def logs(self, name: str) -> bool:
+        path = self.log_path(name)
+        try:
+            with open(path, "rb") as f:
+                f.seek(max(0, path.stat().st_size - 32768))
+                lines = f.read().decode("utf-8", "replace").splitlines()[-25:]
+        except OSError:
+            say_warn(f"{name} has no log yet")
+            return False
+        title(f"{name}: last {len(lines)} log lines")
+        print("\n".join(lines))
+        if os.name != "nt":
+            print(dim(f"\n  Follow it live: tail -F {path}"))
+        return True
+
+    def autostart(self, name: str, enabled=None) -> bool:
+        if enabled is not None:
+            try:
+                ctl.set_autostart(BASE_DIR, name, enabled, self.python)
+            except ctl.AutostartError as e:
+                say_fail(str(e))
+                return False
+        if ctl.autostart_enabled(BASE_DIR, name):
+            say_ok(f"Autostart is on for {name}: it comes back within {ctl.CHECK_EVERY_MIN} minutes "
+                   "after a reboot or crash.")
+            say("A bot you stop with 'stop' or !die stays stopped until you start it.")
+        else:
+            say_warn(f"Autostart is off for {name}: after a reboot or crash it stays stopped.")
+        return True
+
+    def status(self) -> bool:
+        bots = self.bots()
+        title(f"BlackBoT {self.version()}")
+        if not bots:
+            say("No bots yet.")
+        width = max((len(b) for b in bots), default=0)
+        for number, name in enumerate(bots, 1):
+            running = ctl.find_processes(BASE_DIR, name)
+            if running:
+                first = min(running, key=lambda p: p.create_time())
+                state = green(f"{DOT_ON} running {duration(time.time() - first.create_time()):<9}")
+                if len(running) > 1:
+                    state += red(f" {len(running)} copies!")
+            else:
+                state = dim(f"{DOT_OFF} stopped{' ' * 10}")
+            auto = "autostart on" if ctl.autostart_enabled(BASE_DIR, name) else dim("autostart off")
+            print(f"  {number}  {name:<{width}}  {state}  {auto}")
+        return True
+
+    # ───────────────────────── menu ─────────────────────────
+
+    def menu(self) -> bool:
+        while True:
+            choices = self._show_menu()
+            try:
+                choice = ask(bold("Choose:"))
+                if choice in ("0", "q", "exit"):
+                    return True
+                if choice == "":
+                    continue  # refresh
+                if choice not in choices:
+                    say_warn(f"'{choice}' is not in the list.")
+                    continue
+                print()
+                choices[choice][1]()
+                ask(dim("\n  Press Enter to go back"))
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return True
+
+    def _show_menu(self) -> dict:
+        bots = self.bots() if self.ready else []
+        if not self.ready:
+            title(f"BlackBoT {self.version()}")
+            say("Welcome! First set up the environment, then create your bot.")
+            choices = {"1": ("Set up the environment", self.setup)}
+        elif not bots:
+            self.status()
+            choices = {"1": ("Create your first bot", lambda: self.manager(["create"])),
+                       "2": ("Check the installation", self.validate),
+                       "3": ("Reinstall packages", self._menu_repair)}
+        else:
+            self.status()
+            choices = {
+                "1": ("Start", lambda: self._on_bot(self.start)),
+                "2": ("Stop", lambda: self._on_bot(self.stop)),
+                "3": ("Restart", lambda: self._on_bot(self.restart)),
+                "4": ("View log", lambda: self._on_bot(self.logs)),
+                "5": ("Autostart on/off", lambda: self._on_bot(self._menu_autostart)),
+                "6": ("Create, edit or delete bots", self.manager),
+                "7": ("Check the installation", self.validate),
+                "8": ("Reinstall packages", self._menu_repair),
+            }
+        print()
+        for key, (label, _) in choices.items():
+            print(f"  {bold(key)}  {label}")
+        print(f"  {bold('0')}  Exit\n")
+        return choices
+
+    def _on_bot(self, action):
+        bots = self.bots()
+        if len(bots) == 1:
+            return action(bots[0])
+        answer = ask(f"Which bot? [1-{len(bots)}]")
+        if answer.isdigit() and 1 <= int(answer) <= len(bots):
+            return action(bots[int(answer) - 1])
+        if answer in bots:
+            return action(answer)
+        say_warn("Nothing changed.")
+
+    def _menu_autostart(self, name: str):
+        enabled = ctl.autostart_enabled(BASE_DIR, name)
+        self.autostart(name)
+        if ask_yes(f"Turn autostart {'off' if enabled else 'on'}?", True):
+            self.autostart(name, not enabled)
+
+    def _menu_repair(self):
+        if ask_yes("Reinstall every package?", False):
+            self.repair()
+
+
+# ───────────────────────────── command line ─────────────────────────────
+
+def run(args: list) -> bool:
+    launcher = Launcher()
+    command = args[0].lower() if args else ""
+    rest = args[1:]
+
+    if command in ("help", "-h", "--help"):
+        print(HELP)
+        return True
+    if sys.version_info < MIN_PYTHON:
+        say_fail(f"BlackBoT needs Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer; "
+                 f"this is {sys.version_info[0]}.{sys.version_info[1]}.")
+        return False
+
+    simple = {"setup": launcher.setup, "repair": launcher.repair, "validate": launcher.validate}
+    if command in simple:
+        return simple[command]()
+    if command == "manager":
+        return launcher.manager(rest)
+
+    per_bot = {"start": launcher.start, "stop": launcher.stop, "restart": launcher.restart,
+               "logs": launcher.logs, "check": launcher.check, "autostart": launcher.autostart}
+    if command not in per_bot and command not in ("", "menu", "status"):
+        say_fail(f"Unknown command '{args[0]}'. See: python3 Launcher.py help")
+        return False
+
+    if not launcher.ready:
+        if command in ("", "menu"):
+            return launcher.menu()
+        say_fail("The environment is not set up yet. Run: python3 Launcher.py setup")
+        return False
+    if Path(sys.prefix).resolve() != launcher.venv_dir.resolve():
+        # The rest needs packages from the environment, so continue with its Python.
+        if os.environ.get("BLACKBOT_LAUNCHER_REEXEC"):
+            say_fail("The environment is broken. Run: python3 Launcher.py repair")
+            return False
+        env = dict(os.environ, BLACKBOT_LAUNCHER_REEXEC="1")
+        return subprocess.run([str(launcher.python), str(Path(__file__).resolve()), *args], env=env).returncode == 0
+    os.environ.pop("BLACKBOT_LAUNCHER_REEXEC", None)
+
+    if command == "status":
+        return launcher.status()
+    if command in ("", "menu"):
+        return launcher.menu()
+
+    if command == "check":  # from cron: exact name, no questions
+        return launcher.check(rest[0]) if rest else False
+    if command == "autostart":
+        switch = {"on": True, "off": False}.get(rest[0].lower()) if rest else None
+        if switch is not None:
+            rest = rest[1:]
+        name = launcher.pick(rest[0] if rest else None, f"autostart{'' if switch is None else ' on' if switch else ' off'}")
+        return launcher.autostart(name, switch) if name else False
+    name = launcher.pick(rest[0] if rest else None, command)
+    return per_bot[command](name) if name else False
+
+
+def main() -> int:
+    try:
+        return 0 if run(sys.argv[1:]) else 1
+    except KeyboardInterrupt:
+        print()
+        return 130
+    except ImportError as e:
+        say_fail(f"A package is missing: {e.name}. Run: python3 Launcher.py setup")
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
