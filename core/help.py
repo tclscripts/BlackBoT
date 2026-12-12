@@ -1,0 +1,197 @@
+"""
+The help command. The answer goes only to the user who asked: as notices when asked on a channel,
+otherwise in the private or DCC chat. Commands are grouped by command_groups in commands_map.py.
+"""
+import re
+
+from core import Variables as v
+from core.commands_map import command_groups
+from core.environment_config import config
+
+MAX_BYTES = 380  # a longer line could be cut by the server
+SEPARATOR = " ; "
+_HEADER = re.compile(r"^([A-Z][A-Za-z ]{2,20}):\s*(.*)$")
+
+
+def bold(text):
+    return f"\x02{text}\x02"
+
+
+def reply(bot, feedback, nick, lines):
+    for line in lines:
+        if feedback.startswith("#"):
+            bot.send_notice(nick, line)
+        else:
+            bot.send_message(feedback, line)
+
+
+def wrap(items, prefix=""):
+    """Join items on as few lines as possible; only an item that is too long by itself is cut."""
+    lines, line = [], prefix
+    for item in items:
+        while len((prefix + item).encode()) > MAX_BYTES:
+            cut = item.rfind(" ", 1, MAX_BYTES // 2)
+            cut = cut if cut > 0 else MAX_BYTES // 4
+            if line != prefix:
+                lines.append(line)
+            lines.append(prefix + item[:cut])
+            line, item = prefix, item[cut:].lstrip()
+        joined = line + (SEPARATOR if line != prefix else "") + item
+        if len(joined.encode()) > MAX_BYTES:
+            lines.append(line)
+            joined = prefix + item
+        line = joined
+    return lines + [line] if line != prefix else lines
+
+
+def with_char(text, names):
+    """The descriptions are written with ! or . in front of the commands; show the bot's own character."""
+    names = "|".join(sorted(map(re.escape, names), key=len, reverse=True))
+    return re.sub(rf"(?<![\w./!])[.!](?=(?:{names})\b)", lambda _: config.char, text) if names else text
+
+
+def usage(name, description):
+    """The syntax of a command, from the first line after "Usage:"."""
+    found = re.search(r"Usage:\s*(\S.*)", description or "")
+    text = " ".join(found.group(1).split()) if found else ""
+    text = re.sub(rf"^\W?(?={re.escape(name)}\b)", lambda _: config.char, text)
+    return text if text.startswith(config.char + name) else config.char + name
+
+
+def describe(title, description):
+    """A description on a few lines: one for each section (Usage, Examples, Notes ...)."""
+    sections = [("", [])]
+    for line in (description or "No description.").splitlines():
+        line = " ".join(line.split())
+        header = _HEADER.match(line)  # not in a line of a list
+        line = line.lstrip("-• ")
+        if header:
+            sections.append((header.group(1), []))
+            line = header.group(2)
+        if line:
+            sections[-1][1].append(line)
+    out = wrap(sections[0][1], f"{bold(title)} - ")
+    for name, items in sections[1:]:
+        out += wrap(items, f"{bold(name)}: ")
+    return out
+
+
+class _Asker:
+    """Who asks for help, and what they may use."""
+
+    def __init__(self, bot, channel, nick, host):
+        self.bot = bot
+        self.channel = channel if channel.startswith("#") else self._common_channel(nick)
+        host_mask = bot.get_hostname(nick, host, 0)
+        info = bot.sql.sqlite_handle(bot.botId, nick, host_mask)
+        self.user_id = info[0] if info else bot.get_logged_in_user_by_host(host_mask)
+        self.logged_in = bool(self.user_id) and bool(bot.is_logged_in(self.user_id, host_mask))
+        self.globally = self._flags(None)
+        self.locally = self._flags(self.channel) if self.channel else set()
+
+    def _common_channel(self, nick):
+        """In private, the channel is known only when the user shares exactly one with the bot."""
+        theirs = {row[0] for row in self.bot.channel_details if (row[1] or "").lower() == nick.lower()}
+        common = theirs & set(self.bot.channels or [])
+        return common.pop() if len(common) == 1 else None
+
+    def _flags(self, channel):
+        if not self.user_id:
+            return set()
+        return {a["flag"] for a in v.access_list
+                if self.bot.sql.sqlite_has_access_flags(self.bot.botId, self.user_id, a["flag"], channel)}
+
+    @property
+    def level(self):
+        for access in v.access_list:
+            if access["flag"] in self.globally:
+                return access["name"]
+            if access["flag"] in self.locally:
+                return f"{access['name']} on {self.channel}"
+        return ""
+
+    def may_use(self, flags):
+        flags = (flags or "").strip()
+        return flags in ("", "-") or bool(set(flags) & (self.globally | self.locally))
+
+    def sees(self, command):
+        name = command["name"]
+        if name == "hello":  # only until the bot has an owner
+            return not (getattr(self.bot, "unbind_hello", False) or self.bot.sql.sqlite_isBossOwner(self.bot.botId))
+        if name in ("myset", "newpass"):
+            return self.logged_in
+        if name == "pass":
+            return self.logged_in and not self.bot.sql.sqlite_get_user_password(self.user_id)
+        if name == "uptime":
+            return bool(self.globally & set("Nnm"))
+        return self.may_use(command["flags"])
+
+
+def _plugin_commands(pm, asker, plugin=None):
+    """Commands of the plugins, each with its other names: "!horoscope (!horo, !hs)"."""
+    names = {}
+    for name, command in (pm.commands or {}).items():
+        if asker.may_use(command.flags) and plugin in (None, command.plugin_name):
+            names.setdefault((command.plugin_name, getattr(command.function, "__name__", name)), []).append(name)
+    out = []
+    for same in names.values():
+        others = same[1:] + [a for a, target in (pm.command_aliases or {}).items() if target in same and a not in same]
+        others = [config.char + x for x in others]
+        out.append(bold(config.char + same[0]) + (f" ({', '.join(others)})" if others else ""))
+    return sorted(out, key=str.lower)
+
+
+def help_lines(bot, channel, nick, host, question):
+    asker = _Asker(bot, channel, nick, host)
+    char, pm = config.char, getattr(bot, "plugin_manager", None)
+    commands = {c["name"]: c for c in bot.commands or [] if asker.sees(c)}
+    plugin_names = {c.plugin_name for c in pm.commands.values()} if pm else set()
+    question = question.strip().lower()
+    word = question.removeprefix(char)
+
+    groups = {name: [c for c in members if c in commands] for name, members in command_groups.items()}
+    grouped = {c for members in command_groups.values() for c in members}
+    groups["bot"] = groups.get("bot", []) + [c for c in commands if c not in grouped and c != "help"]
+    groups = {name: members for name, members in groups.items() if members}
+
+    if not question:
+        topics = list(groups) + (["modules"] if pm and _plugin_commands(pm, asker) else [])
+        who = f"your access: {bold(asker.level or 'none')}"
+        if asker.level and not asker.logged_in:
+            who += f", but you are not logged in (/msg {bot.nickname} auth <username> <password>)"
+        return ([f"{bold(bot.nickname)} - {who}"]
+                + wrap([bold(f"{char}help {t}") for t in topics] + [f"one command: {char}help <command>"]))
+
+    if word in groups:
+        shown = []
+        for name in groups[word]:
+            text = with_char(usage(name, commands[name]["description"]), commands)
+            shown.append(text.replace(char + name, bold(char + name), 1))
+        return wrap(shown, "Account (in private, not on a channel): " if word == "account" else f"{word.capitalize()}: ")
+
+    if word in ("public", "pub", "local", "global", "glob"):
+        def fits(flags):
+            if word.startswith("pub"):
+                return flags in ("", "-")
+            own = asker.locally if word == "local" else asker.globally
+            return bool(set(flags) & own)
+        names = sorted(char + n for n, c in commands.items() if fits((c["flags"] or "").strip()))
+        return wrap(names, f"{word.capitalize()}: ") or [f"You have no {word} commands."]
+
+    if word in ("modules", "plugins", "mods") and pm:
+        return wrap(_plugin_commands(pm, asker), "Modules: ") or ["There are no module commands for you."]
+
+    plugin = word.removeprefix("module ").strip()
+    command = None if word.startswith("module ") else pm and pm.get_command(pm.resolve_command_name(word))
+    if command:
+        if not asker.may_use(command.flags):
+            return [f"You have no access to {char}{word}."]
+        return pm.command_help_lines(command, asker.may_use)
+    if word in commands:
+        return [with_char(line, commands) for line in describe(char + word, commands[word]["description"])]
+    if any(c["name"] == word for c in bot.commands or []):
+        return [f"You have no access to {char}{word}."]
+    if plugin in plugin_names:
+        return (wrap(_plugin_commands(pm, asker, plugin), f"{plugin}: ")
+                or [f"You have no access to the commands of {plugin}."])
+    return [f"There is no command or topic \"{question[:50]}\". Try {char}help"]

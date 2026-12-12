@@ -99,6 +99,7 @@ from twisted.python.threadable import isInIOThread
 sys.path.append(os.path.join(os.path.dirname(__file__), 'core'))
 import core.environment_config as env
 from core import commands
+from core import rehash
 from core import Variables as v
 from core.commands_map import command_definitions
 from core.threading_utils import ThreadWorker
@@ -115,6 +116,7 @@ from core.monitor_client import ensure_enrollment, send_heartbeat, send_monitor_
 from core.log import get_logger, install_excepthook, log_session_banner
 from core.ban_expiration_manager import BanExpirationManager, strip_hops
 from core.send_queue import SendQueue, ACTION
+from core.help import reply
 
 # ═══════════════════════════════════════════════════════════════════
 # Initialize Configuration System
@@ -3362,19 +3364,19 @@ class Bot(irc.IRCClient):
 
 
     def get_process(self, command):
-        filtered_dicts = [my_dict for my_dict in self.commands if command in my_dict.values()]
+        filtered_dicts = [c for c in self.commands if c['name'] == command]
         line = filtered_dicts[0]
         return line.get('proc')
 
     def get_flags(self, id):
-        filtered_dicts = [my_dict for my_dict in self.commands if id in my_dict.values()]
+        filtered_dicts = [c for c in self.commands if c['id'] == id]
         line = filtered_dicts[0]
         return line.get('flags')
 
     def valid_command(self, command):
         found = False
         for line in self.commands:
-            if command in line.values():
+            if command == line['name']:
                 found = True
                 break
         return found
@@ -3561,110 +3563,8 @@ class Bot(irc.IRCClient):
         logger.info("SQL keepalive stopped")
 
     def rehash(self, channel, feedback, nick, host):
-        import importlib
-        import sys
-        import gc
-        import traceback
-
-        if not self.check_command_access(channel, nick, host, '8', feedback):
-            return
-
-        def _short_tb():
-            tb = traceback.format_exc(limit=3)
-            short = " | ".join((tb or "").strip().splitlines()[-3:])
-            return (short[:400]) if short else "unknown error"
-
-        try:
-            self.send_message(feedback, "🔁 Reloading core modules...")
-            old_modules = {}
-            modules_to_reload = [
-                'core.commands',
-                'core.update',
-                'core.SQL',
-                'core.Variables',
-                'core.environment_config',
-                'core.dcc',
-                'core.log',
-                'core.nettools',
-                'core.monitor_client',
-                'core.optimized_cache',
-                'core.ban_expiration_manager',
-                'core.dcc_log_handler',
-                'core.nettools',
-                'core.threading_utils',
-            ]
-            for mod_name in modules_to_reload:
-                if mod_name in sys.modules:
-                    old_modules[mod_name] = sys.modules[mod_name]
-
-            if hasattr(self, 'commands'):
-                self.commands.clear()
-
-            if hasattr(self, '_command_cache'):
-                self._command_cache.clear()
-
-            # Forțează GC înainte de reload
-            gc.collect()
-
-            failed = []
-            reloaded = []
-
-            for mod_name in modules_to_reload:
-                try:
-                    old_mod = old_modules.get(mod_name)
-                    if old_mod:
-                        for attr_name in list(vars(old_mod).keys()):
-                            if not attr_name.startswith('__'):
-                                try:
-                                    delattr(old_mod, attr_name)
-                                except:
-                                    pass
-                    if mod_name in sys.modules:
-                        importlib.reload(sys.modules[mod_name])
-                    else:
-                        importlib.import_module(mod_name)
-
-                    reloaded.append(mod_name)
-
-                except Exception:
-                    self.send_message(feedback, f"⚠️ Module not loaded: {mod_name} → {_short_tb()}")
-                    failed.append(mod_name)
-            for _ in range(3):
-                collected = gc.collect()
-            try:
-                self.load_commands()
-            except Exception:
-                self.send_message(feedback, f"⚠️ load_commands failed → {_short_tb()}")
-            try:
-                self.sql.selfbot = self
-            except Exception:
-                pass
-
-            # =================================================================
-            # FIX DUPLICATE CHANNEL_DETAILS
-            # =================================================================
-            self.send_message(feedback, "🧹 Flushing user memory & Resyncing...")
-
-            # 1. Ștergem listele vechi ca să nu se adauge peste ele
-            self.channel_details = []
-            self.known_users = set()
-            self.channel_info = {}
-            # (Nu ștergem logged_in_users ca să nu delogăm userii)
-
-            # 2. Cerem serverului lista proaspătă (WHO)
-            # Asta va repopula channel_details prin funcția irc_unknown (RPL_WHOREPLY)
-            if hasattr(self, 'channels'):
-                for chan in self.channels:
-                    self.sendLine(f"WHO {chan}")
-                    self.sendLine(f"MODE {chan}")
-            # =================================================================
-
-            if failed:
-                self.send_message(feedback, f"ℹ️ Reloaded: {len(reloaded)} ok, {len(failed)} failed.")
-            self.send_message(feedback, f"✅ Reloaded successfully. 🧹 Memory cleanup completed.")
-
-        except Exception as e:
-            self.send_message(feedback, f"❌ Critical Rehash Error: {_short_tb()}")
+        if self.check_command_access(channel, nick, host, '48', feedback):
+            reply(self, feedback, nick, rehash.rehash(self))
 
     def auto_update_check_loop(self):
         import core.update as update

@@ -6,6 +6,17 @@ from core.environment_config import config
 # Implemented commands with their configuration
 # ───────────────────────────────────────────────
 
+# What "help" shows together, in this order. A command that is not here appears under "bot".
+command_groups = {
+    'channel': ['op', 'deop', 'voice', 'devoice', 'hop', 'hdeop', 'cycle', 'say', 'channels', 'addchan', 'delchan'],
+    'bans': ['ban', 'unban'],
+    'users': ['userlist', 'info', 'add', 'delacc', 'del'],
+    'account': ['hello', 'auth', 'deauth', 'pass', 'newpass', 'myset'],
+    'tools': ['user', 'dns', 'ping', 'asn', 'version'],
+    'bot': ['status', 'uptime', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
+            'listplugins', 'plugininfo', 'loadplugin', 'unloadplugin', 'reloadplugin'],
+}
+
 command_definitions = [
     {'name': 'hello',
      'description': 'Send a private greeting to the owner when the bot is fresh/just started.\nUsage: !hello',
@@ -20,7 +31,7 @@ command_definitions = [
      'flags': 'Nn', 'id': '3'},
 
     {'name': 'say',
-     'description': 'Send a message to a channel or a user.\nUsage: !say <#channel|nick> <text>\nNotes: Respects flood limits and message splitting.',
+     'description': 'Send a message to a channel.\nUsage: !say [#channel] <text>\nNotes: Respects flood limits and message splitting.',
      'flags': 'NnMA', 'id': '4'},
 
     {'name': 'jump',
@@ -36,8 +47,8 @@ command_definitions = [
      'flags': 'Nn', 'id': '7'},
 
     {'name': 'rehash',
-     'description': 'Reload bot configuration and core modules without a full restart.\nUsage: !rehash',
-     'flags': 'Nn', 'id': '8'},
+     'description': 'Load changed files and settings without leaving IRC.\nUsage: !rehash\nNotes: If a file has an error, the bot keeps running the old code. Changes to BlackBoT.py need a restart.',
+     'flags': 'Nn', 'id': '48'},
 
     {'name': 'op',
      'description': 'Give +o (operator) to yourself or to a target.\nUsage: !op [nick]\nNotes: Defaults to caller if no nick provided.',
@@ -120,7 +131,7 @@ command_definitions = [
      'flags': '-', 'id': '27'},
 
     {'name': 'myset',
-     'description': 'Change your user settings.\nUsage: !myset <setting> <value>\nAllowed settings: see Variables.users_settings_change (e.g., autologin on|off).\nNotes: Some settings may require re-authentication.',
+     'description': 'Change your user settings.\nUsage: !myset <setting> <value>\nAllowed settings: email, greet, autologin (on|off), botlink, botlink_ip, botlink_port.\nNotes: Some settings may require re-authentication.',
      'flags': '-', 'id': '28'},
 
     {'name': 'update',
@@ -131,11 +142,13 @@ command_definitions = [
      'description': 'Show internal runtime info.\nUsage: !status\nOutput includes: uptime, CPU%, RSS memory, threads, Python and OS info.',
      'flags': 'Nn', 'id': '30'},
     {'name': 'help',
-     'description': 'Show available commands depending on your access level.\n'
-                    'Usage:\n'
-                    '  !help                → List commands you can use (public/local/global)\n'
-                    '  !help <command>      → Show details and description of a single command\n'
-                    '  !help #channel       → In PM: list commands available for that channel\n',
+     'description': 'Show the commands you can use, by topic.\n'
+                    'Usage: !help [topic|command]\n'
+                    'Examples:\n'
+                    '  !help bans\n'
+                    '  !help ban\n'
+                    '  !help modules\n'
+                    'Notes: In private, help #channel shows what you can use on that channel.',
      'flags': '-', 'id': '32'},
     {'name': 'ban',
     'description': 'Ban a user or a hostmask (local or global) and store it in the DB.\n'
@@ -155,6 +168,7 @@ command_definitions = [
     'id': '33'},
     {'name': 'chat', "description": (
             "DCC chat utilities.\n"
+            f"Usage: {config.char}chat [open|list|close]\n"
             f"• {config.char}chat — open a DCC chat to you (alias: {config.char}chat open)\n"
             f"• {config.char}chat list — list active DCC sessions\n"
             f"• {config.char}chat close — close your own DCC session"
@@ -165,6 +179,7 @@ command_definitions = [
     "flags": "Nn",
     "description": (
         "Manage bot-to-bot DCC links.\n"
+        f"Usage: {config.char}botlink <add|del|list|connect|disconnect> [nick]\n"
         f"• {config.char}botlink add <nick>          – mark user as a bot peer (USERSSETTINGS.botlink=1) and schedule auto-connect\n"
         f"• {config.char}botlink del <nick>          – unmark and remove from auto-connect\n"
         f"• {config.char}botlink list                – list peers + DCC sessions (tagged [BOT] if linked)\n"
@@ -178,13 +193,13 @@ command_definitions = [
     'flags': '-', 'id': '36'},
 {
     'name': 'ping',
-    'description': f'Ping a host (IPv4 sau IPv6). Exemple: {config.char}ping google.com, {config.char}ping 8.8.8.8, {config.char}ping 2a00:1450::1',
+    'description': f'Ping a host (IPv4 or IPv6).\nUsage: {config.char}ping <host|ip>',
     'flags': '-',  # public command
     'id': '37'
 },
 {
     'name': 'asn',
-    'description': f'ASN info. Basic: {config.char}asn AS32934  | Full: {config.char}asn AS32934 full',
+    'description': f'Show who owns an AS number.\nUsage: {config.char}asn <AS number> [full]',
     'flags': '-',  # public
     'id': '39'
 },

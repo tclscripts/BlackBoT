@@ -28,6 +28,8 @@ from typing import Dict, List, Optional, Callable, Any
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from core.environment_config import config
+from core.help import describe, reply, with_char
 from core.log import get_logger
 
 logger = get_logger("plugin_manager")
@@ -371,7 +373,7 @@ class PluginManager:
 
         cmd = self.get_command(command)
         if not cmd or not cmd.description:
-            bot.send_message(feedback, "No help available.")
+            reply(bot, feedback, nick, ["No help available."])
             return
 
         info = bot.sql.sqlite_handle(bot.botId, nick, host)
@@ -395,13 +397,16 @@ class PluginManager:
             if not has_any_access(cmd.flags):
                 return
 
-        lines = [l.rstrip() for l in cmd.description.splitlines() if l.strip()]
-        for line in lines:
-            if "(" in line and ")" in line and user_id is not None:
-                inside = line[line.find("(") + 1:line.find(")")].strip()
-                if inside.isalpha() and not has_any_access(inside):
-                    continue
-            bot.send_message(feedback, line)
+        reply(bot, feedback, nick, self.command_help_lines(cmd, has_any_access))
+
+    def command_help_lines(self, cmd, may_use):
+        """Help of a command, without the lines that end in (FLAGS) the user does not have."""
+        shown = []
+        for line in cmd.description.splitlines():
+            flags = re.search(r"\(([NnmMAOVPB]+)\)", line)
+            if not flags or may_use(flags.group(1)):
+                shown.append(line)
+        return [with_char(line, self.commands) for line in describe(config.char + cmd.name, "\n".join(shown))]
 
     # -------------------------------------------------------------------------
     # Hook dispatch
