@@ -201,6 +201,10 @@ class Bot(irc.IRCClient):
         self.auth_method = 'nickserv'  # 'nickserv', 'q', 'x'
         self.auth_service_username = ''  # Store username for Q/X services
         self.auth_timeout_call = None  # Timer pentru timeout autentificare
+        self.auth_refused = False  # the service said the login is wrong: do not repeat it on this connection
+        self.auth_failures = 0
+        self.auth_next_try = 0.0  # time.monotonic() before which the watchdog does not try again
+        self._channels_requested = False
         self.ignore_cleanup_started = False
         self._hb_stop = None
         self.nick_already_in_use = 0
@@ -551,85 +555,29 @@ class Bot(irc.IRCClient):
 
     def _services_auth_watchdog_loop(self, stop_event, beat):
         """
-        Periodic services auth watchdog:
-        - după split/reconnect, dacă services zic "session still active" sau nu răspund,
-          botul va reîncerca AUTH/IDENTIFY la interval.
+        Log in again when the service did not answer or asked to wait (netsplit, old session still
+        active). The pause grows after each try, and a refused login is not repeated at all:
+        services block an account after too many failures.
         """
-        import time
-
-        # intervalul “mare” între încercări (secunde)
-        interval = int(getattr(s, "auth_watchdog_interval", 60))
-        # tick intern, ca să putem opri rapid thread-ul
-        tick = 2
-
-        logger.info(f"🛡️ Services auth watchdog started (interval={interval}s)")
+        from twisted.internet import reactor
 
         while not stop_event.is_set():
             beat()
+            if (self.connected and self._channels_requested and self._auth_configured()
+                    and not (self.authenticated or self.nickserv_waiting or self.auth_refused)
+                    and time.monotonic() >= self.auth_next_try):
+                self.nickserv_waiting = True  # until the reactor sends it
+                logger.info("🔄 Trying to log in to the network service again...")
+                reactor.callFromThread(self.perform_authentication)
+            stop_event.wait(2)
 
-            try:
-                # dacă nu suntem conectați complet, nu încercăm nimic
-                if not getattr(self, "connected", False):
-                    for _ in range(max(1, interval)):
-                        if stop_event.is_set():
-                            break
-                        time.sleep(1)
-                    continue
-
-                any_auth_configured = (
-                        (getattr(s, "quakenet_auth_enabled", False) and getattr(s, "quakenet_username", "") and getattr(
-                            s, "quakenet_password", "")) or
-                        (getattr(s, "undernet_auth_enabled", False) and getattr(s, "undernet_username", "") and getattr(
-                            s, "undernet_password", "")) or
-                        (getattr(s, "nickserv_login_enabled", False) and getattr(s, "nickserv_password", ""))
-                )
-
-                if not any_auth_configured:
-                    # nimic de făcut
-                    for _ in range(interval):
-                        if stop_event.is_set():
-                            break
-                        time.sleep(1)
-                    continue
-
-                # dacă deja e autentificat -> doar dormim
-                if getattr(self, "authenticated", False):
-                    for _ in range(interval):
-                        if stop_event.is_set():
-                            break
-                        time.sleep(1)
-                    continue
-
-                # dacă așteptăm deja reply la auth -> nu spamăm
-                if getattr(self, "nickserv_waiting", False):
-                    for _ in range(min(10, interval)):
-                        if stop_event.is_set():
-                            break
-                        time.sleep(1)
-                    continue
-
-                # rate-limit: max 1 încercare la `interval` secunde
-                if hasattr(self, "_cooldown_ok"):
-                    if not self._cooldown_ok("services_auth_attempt", float(interval)):
-                        for _ in range(tick):
-                            if stop_event.is_set():
-                                break
-                            time.sleep(1)
-                        continue
-
-                logger.warning("🔄 Auth watchdog: re-trying services authentication...")
-                self.perform_authentication()
-
-            except Exception as e:
-                logger.error(f"Auth watchdog error: {e}", exc_info=True)
-
-            # sleep “mic” ca să fie responsive
-            for _ in range(tick):
-                if stop_event.is_set():
-                    break
-                time.sleep(1)
-
-        logger.info("🛡️ Services auth watchdog stopped")
+    @staticmethod
+    def _auth_configured():
+        return bool(
+            (s.quakenet_auth_enabled and s.quakenet_username and s.quakenet_password) or
+            (s.undernet_auth_enabled and s.undernet_username and s.undernet_password) or
+            (s.nickserv_login_enabled and s.nickserv_password)
+        )
 
     def _start_worker(self, name: str, target, daemon: bool = True, global_singleton: bool = True):
         import inspect
@@ -1054,13 +1002,7 @@ class Bot(irc.IRCClient):
         # Start ban expiration manager
         if hasattr(self, 'ban_expiration_manager'):
             self.ban_expiration_manager.start()
-        any_auth_configured = (
-                (getattr(s, "quakenet_auth_enabled", False) and s.quakenet_username and s.quakenet_password) or
-                (getattr(s, "undernet_auth_enabled", False) and s.undernet_username and s.undernet_password) or
-                (getattr(s, "nickserv_login_enabled", False) and getattr(s, "nickserv_password", ""))
-        )
-
-        if any_auth_configured:
+        if self._auth_configured():
             self.perform_authentication()
             logger.info("⏳ Waiting for services auth before joining channels.")
             return
@@ -1839,6 +1781,9 @@ class Bot(irc.IRCClient):
                 self.pending_ban_checks.pop(chan, None)
 
     def _join_channels(self):
+        self._channels_requested = True
+        self.channels.clear()  # called again after a late login
+        self.notOnChannels.clear()
         if self.newbot[0] == 0:
             for channel in s.channels:
                 self.join_channel(channel)
@@ -1960,27 +1905,38 @@ class Bot(irc.IRCClient):
 
 
     def _auth_timeout_handler(self):
-        """
-        Handler pentru timeout de autentificare
-        Apelat dacă nu s-a primit răspuns de la serviciul de auth în timpul alocat
-        """
-        if not self.authenticated and self.nickserv_waiting:
-            auth_method = getattr(self, "auth_method", "unknown")
+        if self.nickserv_waiting:
+            self._auth_failed("no answer from the service", final=False)
 
-            logger.warning(f"⏰ Authentication timeout after 30s!")
-            logger.warning(f"   Method: {auth_method}")
-            logger.warning(f"   No response from auth service - proceeding anyway")
+    def _auth_succeeded(self):
+        logger.info(f"✅ Logged in to {self._auth_service()}")
+        self.authenticated = True
+        self._auth_answered()
+        self._join_channels()  # also when already joined: some channels open only after login
 
-            # Resetează flags
-            self.nickserv_waiting = False
-            self.authenticated = False
-
-            # Join channels oricum
+    def _auth_failed(self, reason, final):
+        self._auth_answered()
+        if final:
+            self.auth_refused = True
+            logger.error(f"❌ {self._auth_service()} refused the login: {reason}")
+            logger.error("   Check the username and password in the bot's .env file. "
+                         "The bot will not try again until it reconnects.")
+        else:
+            pause = min(60 * 2 ** self.auth_failures, 1800)
+            self.auth_failures += 1
+            self.auth_next_try = time.monotonic() + pause
+            logger.warning(f"⚠️ Not logged in to {self._auth_service()}: {reason}. Next try in {pause // 60} min.")
+        if not self._channels_requested:
             logger.info("➡️  Joining channels without authentication")
             self._join_channels()
-        else:
-            # Deja autentificat sau nu mai așteaptă - ignore
-            logger.debug("Auth timeout handler called but no longer waiting")
+
+    def _auth_answered(self):
+        self.nickserv_waiting = False
+        if self.auth_timeout_call and self.auth_timeout_call.active():
+            self.auth_timeout_call.cancel()
+
+    def _auth_service(self):
+        return {"q": "QuakeNet Q", "x": "Undernet X"}.get(self.auth_method, s.nickserv_nick)
 
     def start_ignore_cleanup_if_needed(self):
         if not self.ignore_cleanup_started:
@@ -2831,135 +2787,36 @@ class Bot(irc.IRCClient):
                 return user[4] if isinstance(user[4], str) else ""
         return ""
 
-    def noticed(self, user, channel, message):
-        """
-        Handle NOTICE messages from services (NickServ, Q, X)
-        Detects successful/failed authentication
-        """
-        nick = user.split("!")[0] if user else ""
-        message_lower = message.lower()
+    # Answers of NickServ, Q and X to a login. RETRY is checked first: X uses the same
+    # "authentication failed" text for a wrong password and for too many sessions.
+    AUTH_RETRY = ("concurrent", "try again", "please wait", "temporarily")
+    AUTH_OK = (
+        "authentication successful", "logged you in as", "you are now logged in", "you are now authed",
+        "you are now identified", "has been successfully identified", "password accepted",
+        "already logged in", "already authed", "already authenticated", "already identified",
+    )
+    AUTH_REFUSED = (
+        "authentication failed", "password incorrect", "incorrect password", "invalid password",
+        "invalid username or password", "access denied", "i don't know who", "suspended",
+        "is not a registered", "is not registered", "isn't registered",
+    )
 
-        # Only process if waiting for auth
-        if not getattr(self, "nickserv_waiting", False):
+    def noticed(self, user, channel, message):
+        """Read the service's answer to our login."""
+        nick = user.split("!")[0] if user else ""
+        service = {"q": "q", "x": "x"}.get(self.auth_method, s.nickserv_nick.lower())
+        if not self.nickserv_waiting or nick.lower() != service:
             return
 
-        auth_method = getattr(self, "auth_method", "nickserv")
-
-        # QuakeNet Q service
-        if auth_method == 'q' and nick.upper() == 'Q':
-            # Success patterns for Q
-            success_patterns = [
-                "you are now logged in as",
-                "you are now authed as",
-                "authentication successful"
-            ]
-
-            # Failure patterns for Q
-            failure_patterns = [
-                "username or password incorrect",
-                "incorrect password",
-                "access denied",
-                "authentication failed"
-            ]
-
-            # Already logged patterns
-            already_patterns = [
-                "you are already logged in",
-                "you are already authed"
-            ]
-
-            if any(pattern in message_lower for pattern in success_patterns):
-                logger.info(f"✅ QuakeNet Q authentication successful!")
-                logger.info(f"   Logged in as: {getattr(self, 'auth_service_username', 'unknown')}")
-                self.nickserv_waiting = False
-                self.authenticated = True
-                if self.auth_timeout_call and self.auth_timeout_call.active():
-                    self.auth_timeout_call.cancel()
-                self._join_channels()
-
-            elif any(pattern in message_lower for pattern in already_patterns):
-                logger.info(f"✅ Already authenticated with QuakeNet Q")
-                self.nickserv_waiting = False
-                self.authenticated = True
-                if self.auth_timeout_call and self.auth_timeout_call.active():
-                    self.auth_timeout_call.cancel()
-                self._join_channels()
-
-            elif any(pattern in message_lower for pattern in failure_patterns):
-                logger.error(f"❌ QuakeNet Q authentication FAILED!")
-                logger.error(f"   Message: {message}")
-                self.nickserv_waiting = False
-                self.authenticated = False
-                if self.auth_timeout_call and self.auth_timeout_call.active():
-                    self.auth_timeout_call.cancel()
-                self._join_channels()
-
-        # Undernet X service
-        elif auth_method == 'x' and nick.upper() == 'X':
-            # Success patterns for X
-            success_patterns = [
-                "authentication successful",
-                "you are now logged in",
-                "logged you in as"
-            ]
-
-            # Failure patterns for X
-            failure_patterns = [
-                "password incorrect",
-                "incorrect password",
-                "access denied",
-                "authentication failed",
-                "invalid username or password"
-            ]
-
-            # Already logged patterns
-            already_patterns = [
-                "you are already logged in",
-                "already authenticated"
-            ]
-
-            if any(pattern in message_lower for pattern in success_patterns):
-                logger.info(f"✅ Undernet X authentication successful!")
-                logger.info(f"   Logged in as: {getattr(self, 'auth_service_username', 'unknown')}")
-                self.nickserv_waiting = False
-                self.authenticated = True
-                self._join_channels()
-
-            elif any(pattern in message_lower for pattern in already_patterns):
-                logger.info(f"✅ Already authenticated with Undernet X")
-                self.nickserv_waiting = False
-                self.authenticated = True
-                self._join_channels()
-
-            elif any(pattern in message_lower for pattern in failure_patterns):
-                logger.error(f"❌ Undernet X authentication FAILED!")
-                logger.error(f"   Message: {message}")
-                self.nickserv_waiting = False
-                self.authenticated = False
-                logger.info("➡️ Falling back to main channel only.")
-                for chan in s.channels:
-                    self.join(chan)
-                    self.channels.append(chan)
-
-        # Traditional NickServ
-        elif nick.lower() == s.nickserv_nick.lower():
-            if any(keyword in message_lower for keyword in
-                   ["you are now identified", "has been successfully identified"]):
-                logger.info("✅ NickServ identification successful (via NOTICE).")
-                self.nickserv_waiting = False
-                self.authenticated = True
-                self._join_channels()
-
-            elif any(keyword in message_lower for keyword in
-                     ["password incorrect", "authentication failed", "is not a registered"]):
-                logger.error("❌ NickServ identification failed (via NOTICE).")
-                self.nickserv_waiting = False
-                self.authenticated = False
-                logger.info("➡️ Falling back to main channel only.")
-                for chan in s.channels:
-                    self.join(chan)
-                    self.channels.append(chan)
-
+        text = message.lower()
+        if any(p in text for p in self.AUTH_RETRY):
+            self._auth_failed(message, final=False)
+        elif any(p in text for p in self.AUTH_REFUSED):
+            self._auth_failed(message, final=True)
+        elif any(p in text for p in self.AUTH_OK):
+            self._auth_succeeded()
+        else:
+            logger.info(f"ℹ️ {self._auth_service()} says: {message}")
 
     def privmsg(self, user, channel, msg):
         nick = user.split("!")[0]
