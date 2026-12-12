@@ -326,7 +326,9 @@ class EnvironmentConfig:
     def _convert_value(self, key: str, value: str) -> Any:
         """Convert string value to appropriate type"""
         if not value:
-            return ''
+            # an empty number means the default one
+            default = self.config.get(key)
+            return default if isinstance(default, (int, float)) and not isinstance(default, bool) else ''
 
         # Boolean conversions
         boolean_keys = [
@@ -342,7 +344,7 @@ class EnvironmentConfig:
             'autoUpdateInterval', 'sourcePort', 'port', 'default_hostname',
             'multiple_logins', 'autoDeauthTime', 'maxAttemptRejoin', 'private_flood_time',
             'message_max_chars', 'dcc_listen_port', 'dcc_idle_timeout', 'botlink_autoconnect_interval',
-            'log_max_lines', 'log_backup_count'
+            'log_max_lines', 'log_backup_count', 'auth_timeout_seconds'
         ]
         if key in integer_keys:
             try:
