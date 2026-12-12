@@ -85,22 +85,16 @@ class ThreadWorker(threading.Thread):
         self._min_interval = max(0.1, float(min_interval))
         self._max_backoff = max(1.0, float(max_backoff))
 
-        # per-worker control (reload-safe: nu suprascriem)
-        # daca exista deja event, il refolosim
-        ev = thread_stop_events.get(name)
-        if ev is None:
-            ev = threading.Event()
-            thread_stop_events[name] = ev
-        # la init nou, ne asiguram ca nu e setat din greseala
-        # (dar nu in caz de reload cand thread-ul e deja live — totusi e safe sa clear aici
-        # doar daca event-ul tocmai a fost creat)
-        # Daca event-ul exista, NU il clearam agresiv.
-        if ev is not None and name not in thread_stop_events:
-            thread_stop_events[name].clear()
+        # Each worker owns its stop event; the registry maps the name to the newest worker's event.
+        # Sharing one event between workers with the same name let an old worker stop (or revive)
+        # its replacement after a reconnect.
+        self._stop_event = threading.Event()
+        thread_stop_events[name] = self._stop_event
 
         self._last_beat = 0.0
         self._restart_count = 0
         self._backoff = self._min_interval
+        self._child_started = 0.0
         self._child: threading.Thread | None = None
         self._zombies: list[threading.Thread] = []
         self._zombie_cap = 3
@@ -110,34 +104,20 @@ class ThreadWorker(threading.Thread):
     def stop(self):
         """Signal the thread to stop."""
         try:
-            get_event(self.name).set()
+            self._stop_event.set()
         except Exception as e:
             logger.error("Error stopping thread '%s': %s", self.name, e)
 
     def reset(self):
         """Reset the thread stop flag."""
         try:
-            get_event(self.name).clear()
+            self._stop_event.clear()
         except Exception as e:
             logger.error("Error resetting thread '%s': %s", self.name, e)
 
     def should_stop(self):
-        """
-        Reload-safe:
-        - daca lipseste event-ul (ex: dupa reload) NU oprim thread-ul,
-          ci recreem event-ul si continuam.
-        """
-        try:
-            ev = thread_stop_events.get(self.name)
-            if ev is None:
-                # Reload safety: recreate event silently
-                ev = threading.Event()
-                thread_stop_events[self.name] = ev
-            return ev.is_set()
-        except Exception as e:
-            logger.error("Error checking stop flag for '%s': %s", self.name, e)
-            # Fail safe: stop to avoid runaway
-            return True
+        """The event lives on the worker, so a module reload cannot lose it."""
+        return self._stop_event.is_set()
 
     # --- internals ---
     def _beat(self):
@@ -173,8 +153,9 @@ class ThreadWorker(threading.Thread):
 
     def _spawn_child(self):
         """Pornește targetul într-un sub-thread (pentru supraveghere)."""
-        stop_event = get_event(self.name)
+        stop_event = self._stop_event
         self._beat()
+        self._child_started = time.monotonic()
 
         def runner():
             try:
@@ -189,7 +170,6 @@ class ThreadWorker(threading.Thread):
         th.start()
         self._child = th
         self._restart_count += 1
-        self._backoff = self._min_interval
 
         self._cleanup_zombies()
 
@@ -222,19 +202,33 @@ class ThreadWorker(threading.Thread):
                     self._zombie_cleanup_counter = 0
 
                 if not self._child_alive():
-                    logger.debug("ThreadWorker '%s': child stopped; restarting", self.name)
+                    # Back off while the child keeps ending quickly, so a lasting failure
+                    # cannot spin and flood the log with tracebacks.
+                    if time.monotonic() - self._child_started >= self._max_backoff:
+                        self._backoff = self._min_interval
+                    logger.debug("ThreadWorker '%s': child stopped; restarting in %.1fs", self.name, self._backoff)
+                    if self._stop_event.wait(self._backoff):
+                        break
+                    self._backoff = min(self._backoff * 2, self._max_backoff)
                     self._spawn_child()
 
                 if self._heartbeat_expired():
                     logger.warning("ThreadWorker '%s': heartbeat timeout; restarting", self.name)
-                    get_event(self.name).set()
+                    # Leave the old event set and give the new child a fresh one. Clearing it again
+                    # at once meant a hung child never saw the signal and kept running.
+                    old_event = self._stop_event
+                    self._stop_event = threading.Event()
+                    if thread_stop_events.get(self.name) is old_event:
+                        thread_stop_events[self.name] = self._stop_event
+                    if old_event.is_set():
+                        break  # a real stop arrived meanwhile
+                    old_event.set()
                     if self._child and self._child.is_alive():
                         self._zombies.append(self._child)
                         self._cleanup_zombies()
-                    get_event(self.name).clear()
                     self._spawn_child()
 
-                time.sleep(self._backoff)
+                self._stop_event.wait(self._min_interval)
 
         except Exception as e:
             logger.error("Unhandled exception in ThreadWorker supervisor '%s': %s", self.name, e, exc_info=True)
@@ -243,7 +237,7 @@ class ThreadWorker(threading.Thread):
 
             if self._child and self._child.is_alive():
                 try:
-                    get_event(self.name).set()
+                    self._stop_event.set()
                     self._child.join(timeout=2.0)
                     if self._child.is_alive():
                         logger.debug("Child thread '%s' did not stop gracefully", self._child.name)
@@ -258,9 +252,9 @@ class ThreadWorker(threading.Thread):
                         pass
             self._zombies.clear()
 
-            # NU scoatem event-ul din registry la final daca vrei persistenta peste reload,
-            # dar aici e ok sa-l scoatem ca thread-ul chiar se inchide.
-            thread_stop_events.pop(self.name, None)
+            # Only drop our own event: a newer worker may already use this name.
+            if thread_stop_events.get(self.name) is self._stop_event:
+                thread_stop_events.pop(self.name, None)
 
             logger.debug("ThreadWorker stopped and cleaned up: %s", self.name)
 

@@ -672,7 +672,7 @@ class Bot(irc.IRCClient):
         if not tw:
             return
         try:
-            get_event(name).set()
+            tw.stop()
         except Exception:
             pass
         try:
@@ -681,6 +681,19 @@ class Bot(irc.IRCClient):
         except Exception:
             pass
         self._workers.pop(name, None)
+
+    def _signal_all_workers_stop(self):
+        """
+        Stop every worker of this Bot without joining (this runs on the reactor thread).
+        A reconnect builds a new Bot with its own workers, so whatever is left here leaks.
+        """
+        workers = list(self._workers.values())
+        self._workers.clear()
+        # these two are started outside _start_worker
+        workers += [getattr(self, "thread_check_logged_users", None), getattr(self, "thread_ignore_cleanup", None)]
+        for tw in workers:
+            if tw is not None:
+                tw.stop()
 
     def _on_reactor(self, func, *args, **kwargs):
         from twisted.internet import reactor
@@ -1098,16 +1111,8 @@ class Bot(irc.IRCClient):
         if hasattr(self, 'dcc'):
             self.dcc.shutdown()
 
-        # Oprește workers specifici acestei conexiuni
-        per_connection_workers = ['message_sender', 'logged_users']
-
-        for worker_name in per_connection_workers:
-            if hasattr(self, '_workers') and worker_name in self._workers:
-                try:
-                    self._stop_worker(worker_name, join_timeout=2.0)
-                    logger.debug(f"Stopped per-connection worker: {worker_name}")
-                except Exception as e:
-                    logger.error(f"Error stopping worker {worker_name}: {e}")
+        # Oprește toți workerii acestui Bot: la reconectare se creează un Bot nou, cu workeri noi
+        self._signal_all_workers_stop()
 
         # Cancel timers
         self._cancel_all_timers()
@@ -1853,7 +1858,7 @@ class Bot(irc.IRCClient):
                 logger.info("🛑 No more active ignores. Cleanup thread exiting.")
                 self.ignore_cleanup_started = False
                 break
-            time.sleep(60)
+            stop_ev.wait(60)
 
     def login_nickserv(self):
         """Legacy method - redirects to universal auth"""
@@ -3754,7 +3759,8 @@ class Bot(irc.IRCClient):
     def cleanup_known_users(self):
         stop_ev = get_event("known_users")
         while not stop_ev.is_set():
-            time.sleep(1800)
+            if stop_ev.wait(1800):
+                break
 
             active_pairs = {(ch, nick) for ch, nick, *_ in self.channel_details}
             before = len(self.known_users)
@@ -3792,8 +3798,8 @@ class Bot(irc.IRCClient):
                 # Încearcă să reseteze connection pool
                 try:
                     logger.warning("🔄 Resetting SQL connection pool...")
-                    self.sql.close_connection()
-                    logger.info("✅ SQL connection pool reset - will reconnect on next query")
+                    self.sql.reset_pool()
+                    logger.info("✅ SQL connection pool reset")
                 except Exception as reset_error:
                     logger.error(f"Failed to reset connection pool: {reset_error}")
 
@@ -3934,7 +3940,7 @@ class Bot(irc.IRCClient):
                     break
             except Exception as e:
                 logger.error(f"⚠️ Auto-update thread error: {e}")
-            time.sleep(s.autoUpdateInterval * 60)
+            stop_ev.wait(s.autoUpdateInterval * 60)
 
     def _has_channel_op(self, channel: str) -> bool:
         try:

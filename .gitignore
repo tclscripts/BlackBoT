@@ -1,0 +1,15 @@
+__pycache__/
+.env*
+!.env.example
+*.db
+*.db-*
+*.log
+*.key
+*.crt
+*.pid
+environment/
+instances/
+instances.json
+settings.py
+cred.json
+logs/

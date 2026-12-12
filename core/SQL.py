@@ -99,6 +99,25 @@ class SQL:
                 except Exception as e:
                     logger.error(f"Error closing connection: {e}")
 
+    def reset_pool(self):
+        """Replace the idle connections one by one, so the pool never shrinks."""
+        with self._pool_lock:
+            for _ in range(self._connection_pool.qsize()):
+                try:
+                    old = self._connection_pool.get_nowait()
+                except Empty:
+                    break
+                try:
+                    new = self._create_connection()
+                except Exception:
+                    self._return_connection(old)
+                    raise
+                self._return_connection(new)
+                try:
+                    old.close()
+                except Exception as e:
+                    logger.debug(f"Error closing old connection: {e}")
+
     def _execute_with_retry(self, operation, max_retries=3):
         """Execute a database operation with retry logic for deadlocks"""
         last_error = None

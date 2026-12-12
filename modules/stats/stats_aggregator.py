@@ -1292,9 +1292,12 @@ def run_aggregation_periodic(sql_instance, interval_seconds: int = 300) -> None:
         sql_instance: SQL manager instance
         interval_seconds: Interval între rulări (default: 5 min)
     """
-    aggregator = get_aggregator(sql_instance)
+    from core.threading_utils import get_event
 
-    while True:
+    aggregator = get_aggregator(sql_instance)
+    stop_event = get_event("StatsAggregator")
+
+    while not stop_event.is_set():
         try:
             result = aggregator.aggregate_all()
 
@@ -1308,7 +1311,7 @@ def run_aggregation_periodic(sql_instance, interval_seconds: int = 300) -> None:
         except Exception as e:
             logger.error(f"❌ Critical error in periodic aggregation: {e}", exc_info=True)
 
-        time.sleep(interval_seconds)
+        stop_event.wait(interval_seconds)
 
 
 # =============================================================================
@@ -1782,7 +1785,7 @@ def run_pruning_periodic(sql_instance, interval_days: int = 7, keep_months: int 
                 if stop_event.is_set():
                     logger.info("Pruning thread stopping...")
                     return
-                time.sleep(60)
+                stop_event.wait(60)
 
             # Run actual pruning
             logger.info("🗑️  Running scheduled database pruning...")
