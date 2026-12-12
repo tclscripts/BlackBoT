@@ -1,19 +1,23 @@
 # commands_map.py
 
+from core.channel_settings import BAN_COMMANDS
 from core.environment_config import config
 
 # ───────────────────────────────────────────────
 # Implemented commands with their configuration
 # ───────────────────────────────────────────────
 
-# What "help" shows together, in this order. A command that is not here appears under "bot".
+# What "help" shows together, in this order. A command that is not here appears under "system".
 command_groups = {
-    'channel': ['op', 'deop', 'voice', 'devoice', 'hop', 'hdeop', 'cycle', 'say', 'channels', 'addchan', 'delchan'],
-    'bans': ['ban', 'unban'],
+    'channel': ['k', 'warn', 'o', 'v', 'ho', 'op', 'deop', 'voice', 'devoice', 'hop', 'hdeop', 'mode', 't', 'i',
+                'cycle', 'channels', 'addchan', 'delchan'],
+    'bans': [*BAN_COMMANDS, 'ub', 'sb', 'banlist', 'ban', 'unban'],
+    'settings': ['set', 'unset', 'show'],
+    'messages': ['say', 'act', 'msg', 'omsg', 'broadcast'],
     'users': ['userlist', 'info', 'add', 'delacc', 'del'],
     'account': ['hello', 'auth', 'deauth', 'pass', 'newpass', 'myset'],
     'tools': ['user', 'dns', 'ping', 'asn', 'version'],
-    'bot': ['status', 'uptime', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
+    'system': ['status', 'uptime', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
             'listplugins', 'plugininfo', 'loadplugin', 'unloadplugin', 'reloadplugin'],
 }
 
@@ -131,7 +135,10 @@ command_definitions = [
      'flags': '-', 'id': '27'},
 
     {'name': 'myset',
-     'description': 'Change your user settings.\nUsage: !myset <setting> <value>\nAllowed settings: email, greet, autologin (on|off), botlink, botlink_ip, botlink_port.\nNotes: Some settings may require re-authentication.',
+     'description': 'Change your user settings.\nUsage: !myset <setting> <value>\nAllowed settings: email, greet, autologin (on|off), output (notice|chan|msg|reset), botlink, botlink_ip, botlink_port.\n'
+                    'Examples:\n  !myset output notice\n  !myset output show\n'
+                    'Notes:\n- output is how you get my answers to commands on a channel: by notice, on the channel '
+                    'or in private. Only for you.\n- Some settings may require re-authentication.',
      'flags': '-', 'id': '28'},
 
     {'name': 'update',
@@ -204,22 +211,6 @@ command_definitions = [
     'id': '39'
 },
 {
-    'name': 'unban',
-    'description': 'Remove a ban by mask, by nick (resolved via WHO/WHOIS), or by ID.\n'
-                   'Usage:\n'
-                   '  !unban <mask|nick|id:NUMBER>\n'
-                   'Examples:\n'
-                   '  !unban *!*@bad.host\n'
-                   '  !unban badguy             → resolves host and removes matching bans\n'
-                   '  !unban id:40              → removes a specific ban by ID\n'
-                   'Notes:\n'
-                   '- If a nick is provided, the bot attempts WHO lookups to resolve ident@host.\n'
-                   '- Matches both local and global bans.\n'
-                   '- Removing by ID always removes exactly one ban.',
-    'flags': 'NnmMAO',
-    'id': '40'
-},
-{
     'name': 'user',
     'description': (
         'User Analytics - Behavioral insights and statistics.\n'
@@ -277,3 +268,57 @@ command_definitions = [
     'id': '47'
 }
 ]
+
+
+def _add(number, name, flags, description):
+    command_definitions.append({'name': name, 'description': description, 'flags': flags, 'id': str(number)})
+
+
+_CHANNEL = 'Notes: In private, or for another channel, write the channel first: !{0} #channel ...'
+_UNBAN = ('Remove bans by nick, mask or ID. Wildcards work too.\nUsage: !{0} <nick|mask|ID> [global]\n'
+          'Examples:\n  !{0} badguy : every ban that covers this user\n  !{0} *!*@bad.example\n  !{0} 40 : the ban with this ID\n'
+          'Notes:\n- Bans set on the channel by somebody else are removed too when the mask matches.\n'
+          '- Global bans are removed only by owners and masters.')
+
+_add(40, 'unban', 'NnmMAO', _UNBAN.format('unban'))
+_add(50, 'ub', 'NnmMAO', _UNBAN.format('ub'))
+_add(51, 'sb', 'NnmMAO', 'Search the stored bans by nick, mask or ID.\nUsage: !sb <nick|mask|ID> [global]\n'
+     'Examples:\n  !sb badguy : the bans that cover this user\n  !sb *.example.com\n  !sb 40')
+_add(52, 'banlist', 'NnmMAO', 'List the stored bans of the channel, the newest first.\n'
+     'Usage: !banlist [all|global|regex|<who set them>] [page]\nExamples:\n  !banlist 2\n  !banlist global')
+_add(53, 'k', 'NnmMAO', 'Kick a user, or everybody a mask covers.\nUsage: !k <nick|mask> [reason]\n'
+     'Notes:\n- Users who have access on the bot are not kicked.\n- With +xonly the kick goes through X.')
+_add(54, 'warn', 'NnmMAO', 'Kick a user as a warning and tell them in private that it was the last one.\n'
+     'Usage: !warn <nick> [reason]\nNotes: This is w of BlackTools; here !w shows the weather.')
+_add(55, 'o', 'NnmMAO', 'Give op, or take it from who has it.\nUsage: !o [nick] [nick] ...')
+_add(56, 'v', 'NnmMAOV', 'Give voice, or take it from who has it.\nUsage: !v [nick] [nick] ...')
+_add(57, 'ho', 'NnmMAO', 'Give halfop, or take it from who has it.\nUsage: !ho [nick] [nick] ...')
+_add(58, 'mode', 'NnmMAO', 'Change the modes of the channel.\nUsage: !mode <+modes|-modes> [values]\n'
+     'Examples:\n  !mode +mi\n  !mode +l 50\n  !mode -k secret')
+_add(59, 't', 'NnmMAO', 'Set the topic.\nUsage: !t <text>\nNotes: With +showhandle the topic says who set it.')
+_add(60, 'i', 'NnmMAOV', 'Invite a user to the channel.\nUsage: !i <nick>')
+_add(61, 'act', 'NnmMA', 'Send an action (/me) to the channel.\nUsage: !act <text>')
+_add(62, 'msg', 'Nn', 'Send a private message to a user.\nUsage: !msg <nick> <text>')
+_add(63, 'omsg', 'NnmMAO', 'Send a notice to the ops of a channel, or of all channels where you have access.\n'
+     'Usage: !omsg [all] <text>')
+_add(64, 'broadcast', 'Nn', 'Send a message to all channels.\nUsage: !broadcast <text>')
+_add(65, 'set', 'NnmM', 'Change a setting of the channel. Without a setting it lists them all.\n'
+     'Usage: !set [+setting|-setting|setting value]\nExamples:\n  !set +showid\n  !set -showid\n  !set b-bantime 3d\n'
+     '  !set k-reason Read the rules\nNotes: Each setting is explained by man, such as !man showid.')
+_add(66, 'unset', 'NnmM', 'Bring a setting of the channel back to its normal value.\nUsage: !unset <setting>')
+_add(67, 'show', 'NnmMAO', 'Show one setting of the channel, or all that were changed.\nUsage: !show [setting]')
+_add(68, 'man', '-', 'The manual of a command or setting: what it does, examples, its settings and who may use it.\n'
+     'Usage: !man <command|setting>\nExamples:\n  !man b\n  !man xonly')
+for _number, (_name, _ban) in enumerate(BAN_COMMANDS.items(), 70):
+    _add(_number, _name, 'NnmMAO', f'{_ban.help}\n'
+         f"Usage: !{_name} {'<nick|mask>' if _name != 'b' else '[-regex] <nick|mask|regex>'} [time] [global] [reason]\n"
+         f'Examples:\n  !{_name} badguy\n  !{_name} badguy 12h Read the rules\n'
+         + ('  !b *!*@*.bad.example 0 : permanent\n  !b -regex ^bad[0-9]+!.*@ 7d\n' if _name == 'b' else '')
+         + f"Normally: for {_ban.time if _ban.time != '0' else 'ever'}, mask type {_ban.mask}, reason \"{_ban.reason}\"\n"
+         'Notes:\n- The time looks like 30m, 12h, 7d; 0 is permanent.\n'
+         '- Users who have access on the bot are not banned, nor masks that cover them or most of the channel.\n'
+         '- With global the ban works on all channels; only for owners and masters.')
+for _command in command_definitions:
+    if _command['name'] in command_groups['channel'] + command_groups['bans'] + command_groups['settings'] \
+            and int(_command['id']) >= 40 and _command['name'] not in ('channels', 'addchan', 'delchan'):
+        _command['description'] += '\n' + _CHANNEL.format(_command['name']).replace('Notes', 'Channel')

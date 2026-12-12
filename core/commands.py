@@ -1,6 +1,8 @@
 import time
-from core.ban_expiration_manager import strip_hops
-from core.help import help_lines, reply
+from core import channel_commands, output
+from core.ban_expiration_manager import split_realname
+from core.channel_settings import forget as forget_settings, parse_time
+from core.help import help_lines, man_lines, reply
 from core import Variables as v
 import threading
 import os
@@ -14,312 +16,11 @@ from core.log import get_logger
 
 logger = get_logger("commands")
 
-def cmd_unban(self, channel, feedback, nick, host, msg):
-    """
-    Usage:
-      !unban <nick>          → resolve nick (WHO) & remove ALL bans matching that user
-      !unban <mask|regex>    → remove specific matching ban mask from DB
-      !unban id:<number>     → remove specific ban by database ID
-    """
-    import shlex
-    import re
-    from fnmatch import fnmatchcase
-
-    # --- 1. Permission Check ---
-    if not self.check_command_access(channel, nick, host, '40', feedback):
-        return
-
-    # --- 2. Arg Parse ---
-    try:
-        tokens = shlex.split(msg)
-    except Exception:
-        tokens = msg.split()
-
-    if not tokens:
-        self.send_message(feedback, f"Usage: {config.char}unban <nick|mask|id:N> [-g]")
-        return
-
-    target = tokens[0]
-    opts = tokens[1:]
-    is_global = False
-
-    for t in opts:
-        if t.lower() in ("-g", "--global"):
-            is_global = True
-
-    # ---------------------------------------------------------------------
-    # HELPERE INTERNE (Fixul tău este inclus aici)
-    # ---------------------------------------------------------------------
-
-    def _normalize_banmask_for_mode(ban_mask: str) -> str:
-        if not ban_mask: return ""
-        return ban_mask.split(":", 1)[0] if ":" in ban_mask else ban_mask
-
-    def _ban_matches_user(ban_mask, ban_type, u_nick, u_ident, u_host, u_real):
-        u_full = f"{u_nick}!{u_ident}@{u_host}"
-        b_type = (ban_type or "mask").lower()
-
-        if b_type == "regex":
-            try:
-                rx = re.compile(ban_mask)
-                if rx.search(u_full): return True
-                if u_real and rx.search(f"{u_full}:{u_real}"): return True
-            except:
-                pass
-            return False
-        else:
-            main_mask = ban_mask.split(":", 1)[0]
-            if not fnmatchcase(u_full.lower(), main_mask.lower()):
-                return False
-            if ":" in ban_mask:
-                req_real = ban_mask.split(":", 1)[1]
-                if not any(fnmatchcase((u_real or "").lower(), r.lower()) for r in (req_real, strip_hops(req_real))):
-                    return False
-            return True
-
-    # --- Helperul modificat de tine ---
-    def _perform_db_removal(ban_ids_to_remove, resolved_target_name=None):
-        # Numele pe care îl afișăm în mesajul de confirmare
-        display_name = resolved_target_name if resolved_target_name else target
-
-        if not ban_ids_to_remove:
-            self.send_message(feedback, f"ℹ️ No matching bans found for '{display_name}'.")
-            return
-
-        removed_count = 0
-
-        if is_global:
-            auth_uid = self.get_logged_in_user_by_host(host)
-            if not auth_uid:
-                self.send_message(feedback, "❌ Authenticate first to remove global bans.")
-                return
-            max_flag = self.sql.sqlite_get_max_flag(self.botId, auth_uid)
-            if max_flag not in ("N", "n", "m"):
-                self.send_message(feedback, "❌ Insufficient access for global bans.")
-                return
-
-        for b_id, b_mask, b_scope in ban_ids_to_remove:
-            if is_global and b_scope != "GLOBAL":
-                continue
-
-            try:
-                is_local = (b_scope == "LOCAL")
-                self.sql.sqlite_remove_ban_by_id(b_id, local=is_local)
-                removed_count += 1
-
-                if channel and channel.startswith("#"):
-                    has_op = True
-                    if hasattr(self, "_has_channel_op"):
-                        try:
-                            has_op = self._has_channel_op(channel)
-                        except:
-                            pass
-
-                    if has_op:
-                        clean_mask = _normalize_banmask_for_mode(b_mask)
-                        self.sendLine(f"MODE {channel} -b {clean_mask}")
-
-            except Exception as e:
-                if hasattr(self, 'logger'):
-                    self.logger.error(f"Failed to unban ID {b_id}: {e}")
-
-        if removed_count > 0:
-            self.send_message(feedback, f"✅ Removed {removed_count} ban(s) matching '{display_name}'.")
-        else:
-            self.send_message(feedback,
-                              f"ℹ️ Found matches for '{display_name}' but failed to remove (check perms/scope).")
-
-    # ---------------------------------------------------------------------
-    # RAMURI DE EXECUȚIE (Aici se oprea codul tău, am adăugat restul)
-    # ---------------------------------------------------------------------
-
-    # BRANCH 1: Remove by ID
-    if target.lower().startswith("id:"):
-        try:
-            bid = int(target.split(":", 1)[1])
-            self.sql.sqlite_remove_ban_by_id(bid, local=not is_global)
-            self.send_message(feedback, f"✅ Ban ID {bid} removed.")
-        except Exception as e:
-            self.send_message(feedback, f"❌ Error removing ID: {e}")
-        return
-
-    # BRANCH 2: Remove by Mask (Cu Smart Match pentru :realname)
-    looks_like_mask = any(c in target for c in ('!', '@', '*', '?', ':')) or target.startswith('^')
-
-    if looks_like_mask:
-        try:
-            active_bans = self.sql.sqlite_get_active_bans_for_channel(self.botId, channel)
-        except Exception as e:
-            self.send_message(feedback, f"SQL Error: {e}")
-            return
-
-        to_remove = []
-        for row in active_bans:
-            scope = row[0]
-            bid = row[1]
-            bmask = row[6]
-
-            # A. Match EXACT
-            if bmask == target:
-                to_remove.append((bid, bmask, scope))
-                continue
-
-            # B. Match "Smart" (ignora :realname din DB daca nu e dat in comanda)
-            if ':' in bmask and ':' not in target:
-                simple_mask_db = bmask.split(':', 1)[0]
-                if simple_mask_db == target:
-                    to_remove.append((bid, bmask, scope))
-
-        _perform_db_removal(to_remove)
-        return
-
-    # BRANCH 3: Remove by Nick (Async WHO)
-
-    def on_who_result(info):
-        if not info:
-            # Cache fallback
-            if hasattr(self, "channel_details"):
-                for row in self.channel_details:
-                    if len(row) > 3 and (row[1] or "").lower() == target.lower():
-                        info = {
-                            'nick': row[1], 'ident': row[2], 'host': row[3],
-                            'realname': row[5] if len(row) > 5 else ""
-                        }
-                        break
-
-        if not info:
-            self.send_message(feedback, f"❌ Could not resolve address for '{target}'. Try unbanning by mask.")
-            return
-
-        u_ident = info.get("ident", "*")
-        u_host = info.get("host", "*")
-        u_real = info.get("realname", "")
-
-        # Construim numele complet pentru mesajul de succes
-        resolved_full_host = f"{target}!{u_ident}@{u_host}"
-
-        try:
-            active_bans = self.sql.sqlite_get_active_bans_for_channel(self.botId, channel)
-        except Exception as e:
-            self.send_message(feedback, f"SQL Error: {e}")
-            return
-
-        to_remove = []
-        for row in active_bans:
-            scope = row[0]
-            bid = row[1]
-            bmask = row[6]
-            btype = row[7]
-
-            if _ban_matches_user(bmask, btype, target, u_ident, u_host, u_real):
-                to_remove.append((bid, bmask, scope))
-
-        _perform_db_removal(to_remove, resolved_target_name=resolved_full_host)
-
-    def on_who_error(failure):
-        self.send_message(feedback, f"⚠️ Error resolving nick: {failure.getErrorMessage()}")
-
-    # Lansare Async
-    if hasattr(self, "get_user_info_async"):
-        d = self.get_user_info_async(target, timeout=5.0)
-        d.addCallback(on_who_result)
-        d.addErrback(on_who_error)
-        # IMPORTANT: RETURN pentru a opri orice alt cod vechi
-        return
-    else:
-        self.send_message(feedback, "⚠️ Async WHO system missing.")
-
-    # ---------------------------------------------------------------------
-    # LOGICA DE RAMIFICARE
-    # ---------------------------------------------------------------------
-
-    # A) Ștergere după ID
-    if target.lower().startswith("id:"):
-        try:
-            bid = int(target.split(":", 1)[1])
-            self.sql.sqlite_remove_ban_by_id(bid, local=not is_global)
-            self.send_message(feedback, f"✅ Ban ID {bid} removed.")
-        except Exception as e:
-            self.send_message(feedback, f"❌ Error removing ID: {e}")
-        return
-
-    # B) Ștergere după Mască / Regex
-    looks_like_mask = any(c in target for c in ('!', '@', '*', '?', ':')) or target.startswith('^')
-
-    if looks_like_mask:
-        try:
-            active_bans = self.sql.sqlite_get_active_bans_for_channel(self.botId, channel)
-        except Exception as e:
-            self.send_message(feedback, f"SQL Error: {e}")
-            return
-
-        to_remove = []
-        for row in active_bans:
-            scope = row[0]
-            bid = row[1]
-            bmask = row[6]
-            if bmask == target:
-                to_remove.append((bid, bmask, scope))
-
-        _perform_db_removal(to_remove)
-        return
-
-    # C) Ștergere după Nick (Async WHO)
-
-    def on_who_result(info):
-        # Fallback cache
-        if not info:
-            if hasattr(self, "channel_details"):
-                for row in self.channel_details:
-                    if len(row) > 3 and (row[1] or "").lower() == target.lower():
-                        info = {
-                            'nick': row[1], 'ident': row[2], 'host': row[3],
-                            'realname': row[5] if len(row) > 5 else ""
-                        }
-                        break
-
-        if not info:
-            self.send_message(feedback,
-                              f"❌ Could not resolve address for '{target}' (User offline?). Try unbanning by mask.")
-            return
-
-        u_ident = info.get("ident", "*")
-        u_host = info.get("host", "*")
-        u_real = info.get("realname", "")
-
-        # Construim string-ul complet care va apărea în mesajul de succes
-        # Exemplu: dannt!~login@193.231.148.210
-        resolved_full_host = f"{target}!{u_ident}@{u_host}"
-
-        try:
-            active_bans = self.sql.sqlite_get_active_bans_for_channel(self.botId, channel)
-        except Exception as e:
-            self.send_message(feedback, f"SQL Error: {e}")
-            return
-
-        to_remove = []
-        for row in active_bans:
-            scope = row[0]
-            bid = row[1]
-            bmask = row[6]
-            btype = row[7]
-
-            if _ban_matches_user(bmask, btype, target, u_ident, u_host, u_real):
-                to_remove.append((bid, bmask, scope))
-
-        # Pasăm hostul complet către funcția de ștergere
-        _perform_db_removal(to_remove, resolved_target_name=resolved_full_host)
-
-    def on_who_error(failure):
-        self.send_message(feedback, f"⚠️ Error resolving nick: {failure.getErrorMessage()}")
-
-    # Lansare Async
-    if hasattr(self, "get_user_info_async"):
-        d = self.get_user_info_async(target, timeout=5.0)
-        d.addCallback(on_who_result)
-        d.addErrback(on_who_error)
-    else:
-        self.send_message(feedback, "⚠️ Async WHO system missing.")
+def __getattr__(name):
+    """The channel commands are functions of this module too, always in their latest version."""
+    if name.startswith("cmd_"):
+        return getattr(channel_commands, name)
+    raise AttributeError(name)
 
 
 def cmd_ban(self, channel, feedback, nick, host, msg):
@@ -334,20 +35,6 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
 
     # --- 1. Small Helpers ---
 
-    def _parse_duration_to_seconds(spec: str):
-        if not spec:
-            return None
-        total = 0
-        for qty, unit in re.findall(r"(\d+)\s*(h|m|s)", spec.lower()):
-            n = int(qty)
-            if unit == "h":
-                total += n * 3600
-            elif unit == "m":
-                total += n * 60
-            else:
-                total += n
-        return total or None
-
     def _safe_compile_regex(pattern: str):
         if not pattern or len(pattern) > 300:
             raise ValueError("regex pattern too long or empty")
@@ -360,7 +47,7 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
 
     def _normalize_banmask_for_mode(ban_mask: str, member: dict | None):
         if ':' in ban_mask and ('!' in ban_mask or '@' in ban_mask):
-            return ban_mask.split(':', 1)[0]
+            return split_realname(ban_mask)[0]
         looks_regex = ban_mask.startswith('^') or ban_mask.endswith('$')
         if looks_regex and member:
             ident = member.get('ident') or '*'
@@ -451,7 +138,10 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
         i += 1
 
     if duration_spec:
-        duration = _parse_duration_to_seconds(duration_spec)
+        duration = parse_time(duration_spec)
+        if duration is None:
+            self.send_message(feedback, "The time looks like 30m, 1h30m or 7d.")
+            return
     if reason_tokens:
         reason = " ".join(reason_tokens).strip() or None
 
@@ -610,6 +300,10 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
 
 def cmd_help(self, channel, feedback, nick, host, msg):
     reply(self, feedback, nick, help_lines(self, channel, nick, host, msg or ""))
+
+
+def cmd_man(self, channel, feedback, nick, host, msg):
+    reply(self, feedback, nick, man_lines(self, channel, nick, host, msg or ""))
 
 
 def cmd_status(self, channel, feedback, nick, host, msg):
@@ -911,6 +605,8 @@ def cmd_myset(self, channel, feedback, nick, host, msg):
     if not userId or not self.is_logged_in(userId, host_mask):
         return
 
+    if [p.lower() for p in parts] == [output.SETTING]:
+        parts.append("show")
     if len(parts) < 2:
         self.send_message(feedback, f"⚠️ Usage: {config.char}myset <{'|'.join(v.users_settings_change)}> <value>")
         return
@@ -927,6 +623,19 @@ def cmd_myset(self, channel, feedback, nick, host, msg):
             self.send_message(feedback, "⚠️ autologin must be 'on' or 'off'")
             return
         value = "1" if value == "on" else "0"
+
+    if setting == output.SETTING:
+        if value.lower() != "reset" and not output.way(value):
+            chosen = self.sql.sqlite_get_user_setting(self.botId, userId, setting)
+            self.send_message(feedback, f"Your output: {chosen or 'normal'}. Choose: {', '.join(output.WAYS)} or reset.")
+            return
+        value = output.way(value)
+        self.sql.sqlite_update_user_setting(self.botId, userId, setting, value)
+        if feedback.startswith("#"):
+            feedback = output.choose(self, str(feedback), nick, host_mask)
+        self.send_message(feedback, f"✅ You get my answers by {output.WAYS[value]}." if value
+                          else "✅ You get my answers the normal way again.")
+        return
 
     self.sql.sqlite_update_user_setting(self.botId, userId, setting, value)
     self.send_message(feedback, f"✅ Setting `{setting}` updated to: {value}")
@@ -1342,6 +1051,7 @@ def cmd_delchan(self, channel, feedback, nick, host, msg):
 
     try:
         sql_instance.sqlite3_delchan(canonical, self.botId)
+        forget_settings(self, canonical)
     except Exception as e:
         self.send_message(feedback, f"DB error while removing '{canonical}': {e}")
         return

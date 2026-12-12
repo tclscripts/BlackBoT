@@ -611,6 +611,35 @@ class SQL:
 
     ##
     # check if valid channel
+    def sqlite_channel_settings(self, botId):
+        return self.sqlite_select(
+            "SELECT c.channelName, v.setting, s.settingValue FROM SETTINGS s JOIN CHANNELS c ON c.id = s.channelId "
+            "JOIN VALIDSETTINGS v ON v.id = s.settingId WHERE s.botId = ?", (botId,))
+
+    def sqlite_set_channel_setting(self, botId, channel, name, value, who=""):
+        """Store a channel setting; None removes it."""
+        found = self.sqlite_select("SELECT id FROM VALIDSETTINGS WHERE setting = ? ORDER BY id LIMIT 1", (name,))
+        setting = found[0][0] if found else self.sqlite3_insert(
+            "INSERT INTO VALIDSETTINGS (setting, settingType, description) VALUES (?, 1, '')", (name,))
+        channels = self.sqlite_select(
+            "SELECT id FROM CHANNELS WHERE botId = ? AND channelName = ? COLLATE NOCASE", (botId, channel))
+        for (channel_id,) in channels or ():
+            self.sqlite3_update("DELETE FROM SETTINGS WHERE botId = ? AND channelId = ? AND settingId = ?",
+                                (botId, channel_id, setting))
+            if value is not None:
+                self.sqlite3_insert(
+                    "INSERT INTO SETTINGS (botId, channelId, settingId, timeSet, setBy, readOnly, settingValue) "
+                    "VALUES (?, ?, ?, ?, ?, 0, ?)", (botId, channel_id, setting, time.time(), who, value))
+
+    def sqlite_access_hosts(self, botId, channel):
+        """(user name, host mask) of everybody who has access globally or on this channel."""
+        return self.sqlite_select(
+            "SELECT u.username, h.hostname FROM USERSHOSTNAMES h JOIN USERS u ON u.id = h.userId "
+            "WHERE h.botId = ? AND (EXISTS (SELECT 1 FROM GLOBALACCESS g WHERE g.userId = u.id AND g.botId = h.botId) "
+            "OR EXISTS (SELECT 1 FROM CHANNELACCESS a JOIN CHANNELS c ON c.id = a.channelId "
+            "WHERE a.userId = u.id AND a.botId = h.botId AND c.channelName = ? COLLATE NOCASE))",
+            (botId, channel or ""))
+
     def sqlite_validchan(self, channel):
         query = "SELECT id FROM CHANNELS WHERE channelName = ? COLLATE NOCASE"
         check = self.sqlite_select(query, (channel,))

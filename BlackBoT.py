@@ -114,6 +114,7 @@ from core.cache_manager import (
 )
 from core.monitor_client import ensure_enrollment, send_heartbeat, send_monitor_offline
 from core.log import get_logger, install_excepthook, log_session_banner
+from core import output
 from core.ban_expiration_manager import BanExpirationManager, strip_hops
 from core.send_queue import SendQueue, ACTION
 from core.help import reply
@@ -2768,6 +2769,11 @@ class Bot(irc.IRCClient):
         if self.check_private_flood_prot(lhost):
             return
 
+        if not is_private and command:
+            pm = getattr(self, "plugin_manager", None)
+            if self.valid_command(command) or pm and pm.get_command(pm.resolve_command_name(command)):
+                feedback = output.choose(self, channel, nick, lhost)
+
         # ✅ CHECK PLUGIN COMMANDS FIRST
         if hasattr(self, 'plugin_manager'):
             from core.plugin_manager import handle_plugin_command
@@ -2802,6 +2808,9 @@ class Bot(irc.IRCClient):
                 self.send_message(feedback, f"🛠️ Execution error → {e}")
 
     def send_message(self, channel, message):
+        if isinstance(channel, output.Output):  # the user chose how to get the answers
+            channel.send(self, message)
+            return
         try:
             if hasattr(self, "dcc") and channel and not channel.startswith("#"):
                 sess = self.dcc.sessions.get(channel.lower())

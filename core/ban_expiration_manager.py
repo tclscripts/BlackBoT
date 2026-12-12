@@ -4,6 +4,7 @@ import time
 import threading
 import re
 from twisted.internet import reactor
+from core import channel_actions as actions
 from core.log import get_logger
 
 logger = get_logger("ban_manager")
@@ -19,8 +20,8 @@ def _normalize_banmask_for_mode(ban_mask: str, ident: str | None, host: str | No
     mask = ban_mask or ""
 
     # dacă e de forma *!*@host:realname -> păstrăm doar *!*@host
-    if ":" in mask and ("!" in mask or "@" in mask):
-        mask = mask.split(":", 1)[0]
+    if "!" in mask or "@" in mask:
+        mask = split_realname(mask)[0]
 
     # dacă e regex sau ban_type == "regex", nu putem da direct MODE +b cu regex:
     looks_regex = (ban_type == "regex") or mask.startswith("^") or mask.endswith("$")
@@ -35,7 +36,7 @@ def _normalize_banmask_for_mode(ban_mask: str, ident: str | None, host: str | No
 class _Ban:
     """One stored ban, ready to be matched."""
 
-    __slots__ = ("id", "table", "mask", "type", "reason", "expires", "literal", "host", "real")
+    __slots__ = ("id", "table", "mask", "type", "reason", "expires", "literal", "host", "real", "sticky")
 
     def __init__(self, row):
         scope, self.id, self.mask = row[0], row[1], row[6] or ""
@@ -43,16 +44,17 @@ class _Ban:
         self.type = (row[7] or "mask").lower()
         self.reason = row[9] or "no reason"
         self.expires = row[12]
+        self.sticky = bool(row[8])
         self.literal = ""
         self.real = None
         if self.type == "regex":
             self.host = re.compile(self.mask)
             return
-        mask, sep, real = self.mask.partition(":")
+        mask, real = split_realname(self.mask)
         # the longest part without wildcards: a user without it cannot match, and looking for it is cheap
         self.literal = max(re.split(r"[*?]", mask.lower()), key=len)
         self.host = mask_to_regex(mask)
-        if sep:
+        if real is not None:
             # up to 1.0.46 the hop count of the WHO reply was stored in front of the real name
             self.real = [mask_to_regex(r) for r in {real, strip_hops(real)}]
 
@@ -67,6 +69,32 @@ class _Ban:
         if not any(self.host.match(u) for u in forms):
             return False
         return self.real is None or bool(realname) and any(r.match(realname) for r in self.real)
+
+
+_IPV6_HOST = re.compile(r"((?:[0-9a-f*?]{0,4}:){2,7}[0-9a-f*?.]*)(?::(.*))?", re.IGNORECASE)
+
+
+def split_realname(mask):
+    """Split "*!*@host:real name" in mask and real name (None without one). An IPv6 host has colons too."""
+    start, at, host = mask.partition("@")
+    if not at or ":" in start:  # no host, so an @ can only be in the real name
+        start, at, host = "", "", mask
+    ipv6 = _IPV6_HOST.fullmatch(host) if at else None
+    if ipv6:
+        return start + at + ipv6.group(1), ipv6.group(2)
+    host, colon, real = host.partition(":")
+    return start + at + host, real if colon else None
+
+
+def make_ban(mask, ban_type="mask"):
+    """A ban that is not stored, for asking whom it matches. Raises re.error for a wrong regex."""
+    return _Ban(("LOCAL", None, None, None, None, None, mask, ban_type, 0, None, None, None, None))
+
+
+def user_forms(nick, ident, host):
+    """The ways a mask may write a user: the ident with and without ~."""
+    core = (ident or "*").lstrip("~") or "*"
+    return {f"{nick}!{i}@{host or '*'}" for i in (ident or "*", core, "~" + core)}
 
 
 def strip_hops(text):
@@ -143,7 +171,14 @@ class BanExpirationManager:
         self._recent.pop(("kick", channel.lower(), nick.lower()), None)
 
     def mask_removed(self, channel, mask):
+        """Somebody removed a ban on the channel: a sticky one that is still stored is set again."""
         self._recent.pop(("ban", channel.lower(), mask.lower()), None)
+        for bans in self._bans_for(channel):
+            if any(b.sticky and b.type != "regex" and split_realname(b.mask)[0].lower() == mask.lower()
+                   and not (b.expires and b.expires <= time.time()) for b in bans):
+                if self.bot._has_channel_op(channel) and self._once(("stick", channel.lower(), mask.lower()), 3):
+                    self.bot.sendLine(f"MODE {channel} +b {mask}")
+                return
 
     def ban_and_kick(self, channel, nick, mode_mask, reason):
         """Set the ban once for all users it covers, and kick this one."""
@@ -201,13 +236,13 @@ class BanExpirationManager:
     def _expire_ban(self, table, ban_id, channel, mask, ban_type, age):
         """Remove one expired ban from the channels and from the database."""
         channels = [channel] if channel else list(self.bot.channels)
-        if channel and channel in self.bot.channels and not self.bot._has_channel_op(channel) and age < 86400:
+        if channel and channel in self.bot.channels and not actions.can_act(self.bot, channel) and age < 86400:
             return  # tried again later: without op the ban would stay on the channel
         if (ban_type or "mask").lower() != "regex":  # a regex was set as separate host masks
             mode_mask = _normalize_banmask_for_mode(mask, None, None, ban_type)
             for chan in channels:
-                if chan in self.bot.channels and self.bot._has_channel_op(chan):
-                    self.bot.sendLine(f"MODE {chan} -b {mode_mask}")
+                if chan in self.bot.channels and actions.can_act(self.bot, chan):
+                    actions.unban(self.bot, chan, mode_mask)
         self.sql.sqlite_remove_ban_by_id(ban_id, local=(table == "BANS_LOCAL"))
         logger.info(f"🔓 Expired ban ID={ban_id} ({channel or 'global'}): {mask}")
 
@@ -233,8 +268,7 @@ class BanExpirationManager:
 
             ident = ident or "*"
             host = host or "*"
-            ident_core = ident.lstrip("~") or "*"
-            forms = {f"{nick}!{i}@{host}" for i in (ident, ident_core, "~" + ident_core)}
+            forms = user_forms(nick, ident, host)
             text = " ".join(forms).lower()
             now = time.time()
 
