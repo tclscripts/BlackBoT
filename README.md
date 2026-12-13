@@ -203,6 +203,7 @@ What belongs to a channel, such as protections, ban times and messages, is set o
 | It does not answer to commands | Check that it recognizes you: `/msg MyBot auth <username> <password>`. |
 | It does not kick or ban | It needs op on the channel, or `+xonly` with access at X. Users with access are never kicked or banned. |
 | X refuses the login | Check the username and password in `.env`, and that nobody else is logged in with that username. |
+| It answers "I have no op" | Give it op, or turn on `+xonly`. Some modules always need op; see [What the bot needs](#what-the-bot-needs). |
 | A protection does nothing | `!man <protection>` shows whether it is on. Test it with a user that has no access. |
 
 ## Using commands
@@ -226,6 +227,7 @@ A channel written as the first argument makes the command work on that channel: 
 | `!man <command>` | Description, syntax, examples, settings and required access |
 | `!man <setting>` | What a channel setting does and its current value |
 | `!man protections` | All protections, and those active on the channel |
+| `!help automatic` | The commands of the automatic modules |
 
 ### Choosing how the bot answers
 
@@ -502,7 +504,7 @@ These work by themselves once they are turned on for a channel. `!man <module>` 
 | Module | Turn on | What it does |
 |---|---|---|
 | Limit | `!limit on` | Keeps 10 free places (`limit-default`), checked once a minute, so that clones cannot flood in |
-| Topic | `!topic set <text>`, `!set +autotopic` | Brings the stored topic back after somebody changes it. `!set topicrefresh 12h` also sets it again periodically. |
+| Topic | `!topic set <text>`, `!set +autotopic` | If the topic was changed, brings the stored one back the next time somebody joins. `!set topicrefresh 12h` also sets it again periodically. |
 | Greet, leave | `!greet set <message>`, `!greet on` | Sends a message to those who join or part. It may contain `%nick%`, `%chan%`, `%countchan%`, `%count%` and `%time%`. |
 | Announcements | `!anunt add <text>`, `!anunt on` | Shows the messages in turn, every 52 minutes (`anunt-showtime`), only while there is activity |
 | Clone scan | `!clonescan on` | Every 45 minutes, bans hosts with 3 or more users (`clonescan-maxclone`) |
@@ -515,7 +517,44 @@ These work by themselves once they are turned on for a channel. `!man <module>` 
 
 Bad channels and idle times are read from the IRC server with `/whois`, one user every 5 seconds, so on a large channel a full check takes a while. Secret channels are not visible to the bot.
 
-Users with access and those on the `!exempt` list are never banned by these modules.
+Users with access and those on the `!exempt` list are never banned by these modules. `!idle +o`, `+v` and `+ho` do take the status of idle users with access, except those who have automatic modes (`!auto`) or were added with `!idle add`.
+
+### What the bot needs
+
+| Modules | Requirement |
+|---|---|
+| Greet, leave, announcements, votes, notes, aliases | Nothing |
+| Topic, and the bans of clone scan, bad channels, private and idle | Op, or `+xonly` with access at X |
+| Limit, gag, voice modules, anti-take, and taking a status from idle users | Op |
+
+`!topic set` stores the topic even when the bot has no op. Give it op and use `!r` to set it.
+
+### Module settings
+
+Change a value with `!set <setting> <value>` and go back to the normal one with `!unset <setting>`. Times are written as `30m`, `2h` or `1d12h`.
+
+| Module | Setting | Meaning | Normal value |
+|---|---|---|---|
+| Limit | `limit-default` | Free places | `10` |
+| Topic | `topicrefresh` | Set the topic again after each such period | Off |
+| Greet, leave | `greet-method`, `leave-method` | `NOTICE` or `PRIVMSG` | `NOTICE` |
+| Announcements | `anunt-showtime` | Time between two messages | `52m` |
+| Clone scan | `clonescan-maxclone` | Users with the same host that count as clones | `3` |
+| | `clonescan-scantime`, `clonescan-bantime` | Time between scans; duration of the bans | `45m`, `3h` |
+| Bad channels | `badchan-bmethod` | `1` ask first, `2` ban at once | `1` |
+| | `badchan-banwait` | Seconds to leave the channel before the ban | `30` |
+| | `badchan-scantime`, `badchan-bantime` | Time between full checks; duration of the bans | `45m`, `6h` |
+| | `+showbadchan` | Tell the ops on which channel the user was found | Off |
+| Idle | `idleopmax`, `idlehalfopmax`, `idlevoicemax`, `idlebanmax` | How long ops, halfops, voices and the others may be idle | `60m`, `30m`, `30m`, `30m` |
+| | `idle-scantime`, `idleban-bantime` | Time between checks; duration of the bans | `45m`, `10m` |
+| Gag | `gag-bantime`, `gag-banmask` | Duration and mask type when none is given | `10m`, `2` |
+| Private | `private-bantime` | Duration of the bans | `60m` |
+| Voice on request | `+nologged` | Also for users who are not logged in to X | Off |
+| | `+onlyonmode` | Only while the channel is moderated (`+m`) | Off |
+| | `voiceme-showtime` | Time between two messages that explain it | `25m` |
+| Voice for activity | `voiceonmsg-linenum`, `voiceonmsg-idletime` | Lines needed; time without a line before the voice is taken | `7`, `35m` |
+
+The ban reasons are `clonescan-reason`, `badchan-reason`, `idleban-reason`, `gag-reason` and `private-reason`.
 
 ## Web statistics
 
