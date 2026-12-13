@@ -6,6 +6,7 @@ import json
 import re
 import time
 
+from core import channel_actions as actions
 from core import channel_modules as modules
 from core import channel_settings as settings
 from core import user_lists
@@ -146,7 +147,10 @@ def cmd_topic(request):
     if wrong:
         return request.say(wrong)
     settings.put(bot, channel, "topic-text", value, request.handle)
-    if given and request.can_act():
+    if given and not actions.can_act(bot, channel):
+        return request.say(f"✅ Stored topic of {channel}: {value} ; I cannot set it now, because I have no op. "
+                           f"When I have op: {config.char}r")
+    if given:
         modules.put_topic(bot, channel)
     return request.say(f"✅ Stored topic of {channel}: {value}" + (
         "" if settings.get(bot, channel, "autotopic") else f" ; {config.char}set +autotopic brings it back when it is changed"))
