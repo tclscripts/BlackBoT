@@ -13,7 +13,7 @@ from twisted.internet import reactor
 
 from core import channel_actions as actions
 from core import channel_settings as settings
-from core import protections
+from core import links, protections, undernet_tools
 from core.ban_expiration_manager import mask_to_regex, user_forms
 from core.channel_commands import _build_mask, _place_ban
 from core.environment_config import config
@@ -124,6 +124,11 @@ def _tick(bot_id):
                 work(state, bot, channel)
             except Exception as e:
                 logger.error(f"{work.__name__} on {channel}: {e}", exc_info=True)
+    for channel in list(bot.channels):
+        try:
+            undernet_tools.tick(bot, channel)
+        except Exception as e:
+            logger.error(f"undernet on {channel}: {e}", exc_info=True)
     now = time.monotonic()
     for table, age in ((state.asked, 120), (state.warned, 900), (state.told, 600)):
         for key in [k for k, when in table.items() if now - when > age]:
@@ -461,6 +466,7 @@ def _calm(channel, bot, name):
 
 def joined(bot, channel, nick, ident, host):
     state = state_of(bot)
+    links.joined(bot, channel, nick, ident, host)
     if settings.get(bot, channel, "private") and not _covers(listed(bot, channel, "private"), nick, ident, host):
         if _ban(bot, channel, "private", nick, ident, host, 1, settings.seconds(bot, channel, "private-bantime"),
                 settings.get(bot, channel, "private-reason")):
@@ -556,6 +562,7 @@ def _modes(state, bot, channel, user, params):
 def before(bot, command, user, params):
     """Each line of the server, before the bot handles it: who leaves is still known."""
     state = state_of(bot)
+    undernet_tools.before(bot, command, user, params)
     if command in ("PRIVMSG", "JOIN", "PART", "KICK") and params and params[0].startswith("#"):
         state.active[params[0].lower()] = time.monotonic()
     if command == "PRIVMSG" and user and params[0].startswith("#"):

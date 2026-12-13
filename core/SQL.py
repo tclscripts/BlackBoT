@@ -776,6 +776,17 @@ class SQL:
         self.sqlite3_update("DELETE FROM EXEMPTS WHERE botId = ? AND id = ?", (botId, exempt_id))
         self.lists_version += 1
 
+    def sqlite_copy_access(self, botId, source, target, who):
+        """Give the users of a channel the same access on another one, where they have none. How many."""
+        rows = self.sqlite_select(
+            "SELECT a.userId, a.accessId FROM CHANNELACCESS a JOIN CHANNELS c ON c.id = a.channelId WHERE a.botId = ? "
+            "AND c.channelName = ? COLLATE NOCASE AND NOT EXISTS (SELECT 1 FROM CHANNELACCESS b JOIN CHANNELS d "
+            "ON d.id = b.channelId WHERE b.botId = a.botId AND b.userId = a.userId AND d.channelName = ? COLLATE NOCASE)",
+            (botId, source, target)) or []
+        for user_id, access_id in rows:
+            self.sqlite_add_channel_access(botId, target, user_id, access_id, who)
+        return len(rows)
+
     # votes, notes and aliases
     def sqlite_votes(self, botId, channel, only_open=False):
         """(id, name, options, only users with access, added by, end or 0, closed)"""

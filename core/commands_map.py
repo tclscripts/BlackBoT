@@ -14,12 +14,13 @@ command_groups = {
     'bans': [*BAN_COMMANDS, 'ub', 'sb', 'banlist', 'gag', 'ungag', 'ban', 'unban'],
     'settings': ['set', 'unset', 'show'],
     'protections': [*START_WORDS],
-    'automatic': ['limit', 'topic', 'r', 'greet', 'leave', 'anunt', 'clonescan', 'badchan', 'idle', 'private', 'voiceme'],
+    'automatic': ['limit', 'topic', 'r', 'greet', 'leave', 'anunt', 'clonescan', 'badchan', 'idle', 'private', 'voiceme', 'securemode'],
     'messages': ['say', 'act', 'msg', 'omsg', 'broadcast'],
     'users': ['userlist', 'info', 'add', 'delacc', 'del', 'addhost', 'delhost', 'chuser', 'suspend', 'unsuspend', 'us', 'auto', 'ignore',
               'exempt'],
     'account': ['hello', 'auth', 'deauth', 'pass', 'newpass', 'myset'],
-    'tools': ['vote', 'note', 'alias', 'user', 'dns', 'ping', 'asn', 'version'],
+    'channels': ['cp', 'link', 'enable', 'disable'],
+    'tools': ['check', 'vote', 'note', 'alias', 'user', 'dns', 'ping', 'asn', 'version'],
     'system': ['status', 'uptime', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
             'listplugins', 'plugininfo', 'loadplugin', 'unloadplugin', 'reloadplugin'],
 }
@@ -398,8 +399,28 @@ _add(115, 'alias', '-', 'Your own commands, made of commands of the bot.\n'
      'Usage: !alias <add|del|list> [name] [command | command ...]\nExamples:\n  !alias add lamer b %1% 2d You are a lamer\n'
      '  !lamer badguy\n  !alias del lamer\nNotes: %1% is the first word you write after it, %2% the second, %*% all. '
      'They work only for you, with your own access.')
+_add(116, 'cp', 'Nn', 'Copy what is stored for a channel to another one.\n'
+     'Usage: !cp <settings|userlist|banlist|badchans|words> <#from> <#to|all>\nExamples:\n  !cp settings #one #two\n'
+     '  !cp userlist #one all\n  !cp words #one #two : the word lists of the protections\n'
+     'Notes: What the other channel already has is kept. backchan and link are not copied.')
+_add(117, 'link', 'Nn', 'Linked channels share their bans: a ban on one, by a user or a protection, is set on all.\n'
+     'Usage: !link <#channel> <#channel> ... | !link <all|list|reset> | !link del <#channel>\nExamples:\n  !link #one #two\n'
+     '  !link del #two\nNotes: ub removes the ban from all of them. A ban is left out where it covers a user with access. '
+     'The bans of idle and private stay on their channel.')
+_add(118, 'disable', 'NnmM', 'Turn a command off on the channel, for everybody or for one user.\n'
+     'Usage: !disable <command|all> [user] [global] | !disable list\nExamples:\n  !disable quote\n  !disable b john\n'
+     'Notes: Users with a higher level than yours may still use it. Commands such as help, auth and enable always work. '
+     'global is for the bot\'s owners and masters.')
+_add(119, 'enable', 'NnmM', 'Turn on a command that was turned off with disable.\n'
+     'Usage: !enable <command|all> [user] [global]\nExamples:\n  !enable quote\n  !enable b john\n  !enable all')
+_add(120, 'securemode', 'NnmM', 'Against floods of bots on Undernet, and who is let in without a code.\n'
+     'Usage: !securemode <on|off|add|del|list> [nick|mask|number]\nExamples:\n  !securemode on\n  !mode +Dm\n'
+     '  !securemode add *!*@friend.example\nNotes: While the channel has the modes +D and +m, who joins is hidden. The bot asks '
+     'them for a code in private, then gives voice. Users with access, exempt users and those with ident get it at once.')
+_add(121, 'check', '-', 'Answer the code that the bot sent you, to be able to write on a channel.\n'
+     'Usage: !check #channel <code>\nNotes: In private: /msg <bot> check #channel <code>')
 for _command in command_definitions:
     if _command['name'] in command_groups['channel'] + command_groups['bans'] + command_groups['settings'] \
-            + command_groups['protections'] + command_groups['users'] + command_groups['automatic'] + ['vote'] \
+            + command_groups['protections'] + command_groups['users'] + command_groups['automatic'] + ['vote', 'enable', 'disable'] \
             and int(_command['id']) >= 40 and _command['name'] not in ('channels', 'addchan', 'delchan', 'voiceme'):
         _command['description'] += '\n' + _CHANNEL.format(_command['name']).replace('Notes', 'Channel')

@@ -718,7 +718,11 @@ def handle_plugin_command(bot, channel, feedback, nick, host, command, message):
         return False
 
     try:
+        from core import links
         from core.flag_manager import is_public_flag
+
+        if links.refused(bot, channel, feedback, nick, host, command):
+            return True
 
         flags = plugin_cmd.flags or "-"
 

@@ -19,7 +19,7 @@ BlackBoT brings the commands and protections of the [BlackTools](https://github.
 
 **Tutorial:** [Create your bot in 6 steps](#create-your-bot-in-6-steps) · [Undernet: logging in to X](#undernet-logging-in-to-x) · [Keep the bot running](#keep-the-bot-running) · [Add another bot](#add-another-bot) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting)
 
-**Reference:** [Using commands](#using-commands) · [Access levels](#access-levels) · [Commands](#command-reference) · [Channel settings](#channel-settings) · [Protections](#protections) · [Automatic modules](#automatic-modules) · [Web statistics](#web-statistics) · [Maintenance](#maintenance) · [Privacy](#privacy)
+**Reference:** [Using commands](#using-commands) · [Access levels](#access-levels) · [Commands](#command-reference) · [Channel settings](#channel-settings) · [Protections](#protections) · [Automatic modules](#automatic-modules) · [Several channels](#several-channels) · [Web statistics](#web-statistics) · [Maintenance](#maintenance) · [Privacy](#privacy)
 
 ## Create your bot in 6 steps
 
@@ -204,6 +204,7 @@ What belongs to a channel, such as protections, ban times and messages, is set o
 | It does not kick or ban | It needs op on the channel, or `+xonly` with access at X. Users with access are never kicked or banned. |
 | X refuses the login | Check the username and password in `.env`, and that nobody else is logged in with that username. |
 | It answers "I have no op" | Give it op, or turn on `+xonly`. Some modules always need op; see [What the bot needs](#what-the-bot-needs). |
+| The bot is on the channel without op | With access at X, `!set +xtools` lets it ask X for op by itself. |
 | A protection does nothing | `!man <protection>` shows whether it is on. Test it with a user that has no access. |
 
 ## Using commands
@@ -339,8 +340,19 @@ What each one does is described in [Automatic modules](#automatic-modules).
 | `!clonescan [on\|off\|add\|del\|list] [mask\|number]` | Scan for clones now; manage the exceptions | Admin |
 | `!badchan <on\|off\|add\|regex\|del\|list> [channel\|number] [global] [reason]` | Channels whose users may not stay here | Manager |
 | `!idle <+o\|+v\|+ho\|+b>` or `-`, `!idle <add\|del\|list> [nick\|mask\|number]` | Act on idle users; manage the exceptions | Manager |
+| `!securemode <on\|off\|add\|del\|list> [nick\|mask\|number]` | Codes for who joins during a flood of bots; manage the exceptions | Manager |
 | `!private <on\|off\|add\|del\|list> [nick\|mask\|number]` | Let in only known users | Manager |
 | `/msg MyBot voiceme #channel` | Ask for voice, where `+voiceme` is set | Everybody |
+
+### Several channels – managers and owners
+
+| Command | Action | Access |
+|---|---|---|
+| `!cp <settings\|userlist\|banlist\|badchans\|words> <#from> <#to\|all>` | Copy what is stored for a channel | Owner |
+| `!link <#channel> <#channel> ...`, `!link <all\|list\|reset>`, `!link del <#channel>` | Share the bans between channels | Owner |
+| `!disable`, `!enable` `<command\|all> [user] [global]`, `!disable list` | Turn commands off and on | Manager |
+
+They are described in [Several channels](#several-channels).
 
 ### Messages
 
@@ -510,6 +522,8 @@ These work by themselves once they are turned on for a channel. `!man <module>` 
 | Clone scan | `!clonescan on` | Every 45 minutes, bans hosts with 3 or more users (`clonescan-maxclone`) |
 | Bad channels | `!badchan add #channel`, `!badchan on` | Asks users who are also on a listed channel to leave it, and bans them after 30 seconds if they stay |
 | Idle | `!idle +v`, `+o`, `+ho`, `+b` | Takes voice, op or halfop from idle users, or bans idle users who have none |
+| Help from X | `!set +xtools` | Asks Undernet's X for op, for an unban, or for an invite when the bot cannot join |
+| Secure mode | `!securemode on`, then `!mode +Dm` | During a flood of bots, asks everybody who joins for a code before they may write |
 | Private | `!private on` | Bans everybody who joins without access or an exception |
 | Voice on request | `!set +voiceme` | Users logged in to X ask for voice on a moderated channel |
 | Voice for activity | `!set +voiceonmsg` | Gives voice after 7 lines, and takes it after 35 minutes without one |
@@ -525,6 +539,8 @@ Users with access and those on the `!exempt` list are never banned by these modu
 |---|---|
 | Greet, leave, announcements, votes, notes, aliases | Nothing |
 | Topic, and the bans of clone scan, bad channels, private and idle | Op, or `+xonly` with access at X |
+| Help from X | The bot logged in to X, with enough access there for op, unban and invite |
+| Secure mode | Undernet, the channel modes `+D` and `+m`, and op or `+xonly` |
 | Limit, gag, voice modules, anti-take, and taking a status from idle users | Op |
 
 `!topic set` stores the topic even when the bot has no op. Give it op and use `!r` to set it.
@@ -553,8 +569,49 @@ Change a value with `!set <setting> <value>` and go back to the normal one with 
 | | `+onlyonmode` | Only while the channel is moderated (`+m`) | Off |
 | | `voiceme-showtime` | Time between two messages that explain it | `25m` |
 | Voice for activity | `voiceonmsg-linenum`, `voiceonmsg-idletime` | Lines needed; time without a line before the voice is taken | `7`, `35m` |
+| Secure mode | `+strictsecured` | Ask for the code at each join, instead of once a day | Off |
 
 The ban reasons are `clonescan-reason`, `badchan-reason`, `idleban-reason`, `gag-reason` and `private-reason`.
+
+## Several channels
+
+### Linked channels
+
+Linked channels share their bans. A ban set on one of them, by a user or by a protection, is set on all of them, and `!ub` removes it from all.
+
+```
+!link #one #two
+!link list
+!link del #two
+```
+
+A ban is left out on a channel where it would cover a user with access or most of the users.
+
+### The team's channel
+
+`!set backchan #team` on a channel makes the bot tell `#team` about its bans. Ban, kick and gag commands given on `#team` then work on the main channel, with the access each user has there. The ops of `#team` are told when somebody who is banned on the main channel joins. You must be manager on both channels.
+
+### Copying a channel
+
+`!cp <what> <#from> <#to|all>` copies to another channel only what is not there yet:
+
+| What | Copies |
+|---|---|
+| `settings` | Settings, with the texts and the stored topic |
+| `userlist` | Users and their level |
+| `banlist` | Stored bans, with the time they have left |
+| `badchans` | The list of `!badchan` |
+| `words` | Word lists of the protections |
+
+### Turning commands off
+
+| Command | Action |
+|---|---|
+| `!disable <command\|all> [user] [global]` | Turn a command off on the channel, for everybody or for one user |
+| `!enable <command\|all> [user] [global]` | Turn it on again |
+| `!disable list` | What is turned off |
+
+This also works for the commands of plugins. Users with a higher level than the one who turned it off may still use it.
 
 ## Web statistics
 

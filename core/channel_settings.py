@@ -158,6 +158,10 @@ MODULES = {
     "voiceonmsg": ("voiceonmsg", "voiceonmsg-linenum", "voiceonmsg-idletime"),
     "antitake": ("dontdeop", "dontop"),
     "vote": ("vote", "votegreet"),
+    "xtools": ("xtools",),
+    "securemode": ("securemode", "strictsecured"),
+    "link": ("chanlink",),
+    "backchan": ("backchan",),
 }
 SETTINGS.update({
     "limit": Setting("flag", False, "Keep the channel's limit a little above the number of users, so that a flood of "
@@ -221,6 +225,14 @@ SETTINGS.update({
     "dontop": Setting("flag", False, "Ops without access on the bot may not give op to others: both lose it."),
     "vote": Setting("flag", False, "Let users vote on the channel (vote)."),
     "votegreet": Setting("flag", False, "Tell users who join which votes are open."),
+    "xtools": Setting("flag", False, "Ask X for op when the bot has none, for an unban when it is banned and for an invite when "
+                                     "it cannot join. The bot must be logged in to X and have access there."),
+    "securemode": Setting("flag", False, "Against floods of bots, on Undernet: while the channel has the modes +D and +m, the bot "
+                                         "asks everybody who joins for a code in private and then gives them voice."),
+    "strictsecured": Setting("flag", False, "securemode: ask for a code at each join, also who has given one before."),
+    "chanlink": Setting("flag", False, "Linked channels share their bans. The bot's owners set it with link."),
+    "backchan": Setting("channel", "", "The channel of the team, where the bot tells about the bans of this one. Ban commands "
+                                       "given there work on this channel."),
 })
 for _name, _prot in PROTECTIONS.items():
     _extra = ""
@@ -251,6 +263,7 @@ SYNTAX = {
     "method": "!set {0} <1-7>",
     "rate": "!set {0} <how many>:<seconds>",
     "modes": "!set {0} <modes, such as m or mr>",
+    "channel": "!set {0} <#channel>",
 }
 _NUMBERS = {"xbanlevel": (1, 500), "xbantime": (0, 336), "antilongtextmax": (30, 450), "anticaps-percent": (10, 100),
             "repetitivechars-char": (3, 200), "quitpartmsgflood-char": (20, 400), "badnick-banwait": (0, 600),
@@ -313,6 +326,8 @@ def parse_value(name, text):
         low, high = _NUMBERS[name]
         if not text.isdigit() or not low <= int(text) <= high:
             return None, f"It must be a number from {low} to {high}."
+    if kind == "channel" and not re.fullmatch(r"[#&][^\s,]{1,60}", text):
+        return None, "It must be a channel, such as #channel."
     longest = {"text": 200, "long": 400}.get(kind)
     if longest and len(text.encode()) > longest:
         return None, f"The text is too long (at most {longest} bytes)."

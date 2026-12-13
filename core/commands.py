@@ -1,5 +1,6 @@
+import functools
 import time
-from core import channel_commands, module_commands, output, user_commands, user_lists
+from core import channel_commands, link_commands, links, module_commands, output, user_commands, user_lists
 from core.ban_expiration_manager import split_realname
 from core.channel_settings import forget as forget_settings, parse_time
 from core.help import help_lines, man_lines, reply
@@ -19,8 +20,18 @@ logger = get_logger("commands")
 def __getattr__(name):
     """The channel commands are functions of this module too, always in their latest version."""
     if name.startswith("cmd_"):
-        return getattr(next((m for m in (user_commands, module_commands) if hasattr(m, name)), channel_commands), name)
+        places = (user_commands, module_commands, link_commands)
+        return _unless_disabled(name, getattr(next((m for m in places if hasattr(m, name)), channel_commands), name))
     raise AttributeError(name)
+
+
+def _unless_disabled(name, function):
+    """The command, which does nothing where it was turned off with disable."""
+    @functools.wraps(function)
+    def run(bot, channel, feedback, nick, host, msg):
+        if not links.refused(bot, channel, feedback, nick, host, name[4:]):
+            return function(bot, channel, feedback, nick, host, msg)
+    return run
 
 
 def cmd_ban(self, channel, feedback, nick, host, msg):
@@ -2717,3 +2728,8 @@ def cmd_plugininfo(self, channel, feedback, nick, host, msg):
 
     except Exception as e:
         self.send_message(feedback, f"❌ Error: {e}")
+
+
+# must stay at the end of the file
+for _name in [n for n in globals() if n.startswith("cmd_")]:
+    globals()[_name] = _unless_disabled(_name, globals()[_name])

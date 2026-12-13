@@ -2,6 +2,7 @@
 Channel commands with the names and syntax of BlackTools: settings, kicks, modes, topic, messages and
 bans. Answers go only to the user who asked. core/commands.py finds these functions by their name.
 """
+import copy
 import re
 import time
 from fnmatch import fnmatchcase
@@ -9,7 +10,7 @@ from functools import wraps
 
 from core import channel_actions as actions
 from core import channel_settings as settings
-from core import user_lists
+from core import links, user_lists
 from core.ban_expiration_manager import make_ban, split_realname, user_forms
 from core.channel_settings import BAN_COMMANDS, PROTECTIONS, SETTINGS, show_time
 from core.environment_config import config
@@ -68,6 +69,7 @@ def command(needs_channel=True, needs_args=False):
 
         @wraps(function)
         def run(bot, channel, feedback, nick, host, msg):
+            channel = links.target(bot, channel, name)
             if needs_channel and not channel.startswith("#"):  # in private
                 lhost = bot.get_hostname(nick, host, 0)
                 if bot.sql.sqlite_handle(bot.botId, nick, lhost) or bot.get_logged_in_user_by_host(lhost):
@@ -135,8 +137,11 @@ def cmd_set(request):
         if sign not in "+-":
             request.say(f"{name} is {_shown(request, name)}. Change it with {config.char}set +{name} or -{name}")
             return
-        if name == "xonly" and sign == "+" and not (config.undernet_auth_enabled and request.bot.authenticated):
-            request.say("I am not logged in to X, so xonly cannot work.")
+        if name in ("xonly", "xtools") and sign == "+" and not (config.undernet_auth_enabled and request.bot.authenticated):
+            request.say(f"I am not logged in to X, so {name} cannot work.")
+            return
+        if name == "chanlink":
+            request.say(f"The bot's owners link channels: {config.char}link <#channel> <#channel>")
             return
         value = "1" if sign == "+" else "0"
         words = name in PROTECTIONS and PROTECTIONS[name].words
@@ -148,6 +153,7 @@ def cmd_set(request):
         return
     else:
         value, wrong = settings.parse_value(name, value)
+        wrong = wrong or name == "backchan" and _wrong_backchan(request, value)
         if wrong:
             request.say(wrong)
             return
@@ -155,10 +161,26 @@ def cmd_set(request):
     request.say(f"✅ {name} on {request.channel}: {_shown(request, name)}")
 
 
+def _wrong_backchan(request, value):
+    bot = request.bot
+    if value.lower() == request.channel.lower() or not any(c.lower() == value.lower() for c in bot.channels):
+        return f"It must be another channel where I am, not {value[:60]}."
+    if not bot.check_access(value, request.user_id, "NnmM"):
+        return f"You must be manager on {value} too."
+    other = links.main_of(bot, value)
+    if other and other.lower() != request.channel.lower():
+        return f"{value} is already the backchan of {other}."
+    if links.main_of(bot, request.channel):
+        return f"{request.channel} is a backchan itself."
+    return None
+
+
 @command(needs_args=True)
 def cmd_unset(request):
     name = _setting(request, request.args[0])
-    if name:
+    if name == "chanlink":
+        request.say(f"The bot's owners do that: {config.char}link del {request.channel}")
+    elif name:
         settings.put(request.bot, request.channel, name, None)
         request.say(f"✅ {name} on {request.channel} is back to normal: {_shown(request, name)}")
 
@@ -399,6 +421,25 @@ def _too_wide(request, mask):
 
 
 def _place_ban(request, name, mask, kind, seconds, reason, everywhere):
+    """Ban here and on the linked channels, and tell the backchan. False when the ban was refused."""
+    channel, bot = request.channel, request.bot
+    if not _place_one(request, name, mask, kind, seconds, reason, everywhere):
+        return False
+    if everywhere:
+        return True
+    links.report(bot, channel, f"Ban: {mask} ; {show_time(seconds) if seconds else 'permanent'} ; {reason} ; by {request.handle}")
+    also = []
+    for other in links.linked(bot, channel) if name not in links.NOT_LINKED else ():
+        there = copy.copy(request)
+        there.channel, there.say = other, lambda *lines: None
+        if _place_one(there, name, mask, kind, seconds, reason, False):
+            also.append(other)
+    if also:
+        request.say(f"Also on the linked channels: {', '.join(also)}"[:380])
+    return True
+
+
+def _place_one(request, name, mask, kind, seconds, reason, everywhere):
     """Store the ban, set it on the channel (or on all of them) and kick the users it covers.
 
     Returns False when the ban was refused."""
@@ -612,6 +653,22 @@ def cmd_sb(request):
         _search(request, target, only_global, show)
 
 
+def _remove_linked(request, rows):
+    """The same bans on the linked channels."""
+    bot, done = request.bot, 0
+    same = {(r[2].lower(), r[3]) for r in rows}
+    for other in links.linked(bot, request.channel) if same else ():
+        there = copy.copy(request)
+        there.channel = other
+        for row in _ban_rows(there):
+            if row[0] == "LOCAL" and (row[2].lower(), row[3]) in same:
+                bot.sql.sqlite_remove_ban_by_id(row[1], local=True)
+                if row[3] != "regex" and actions.can_act(bot, other):
+                    actions.unban(bot, other, split_realname(row[2])[0])
+                done += 1
+    return done
+
+
 @command(needs_channel=False, needs_args=True)
 def cmd_ub(request):
     bot = request.bot
@@ -634,6 +691,7 @@ def cmd_ub(request):
                 if row[3] != "regex" and actions.can_act(bot, channel):
                     actions.unban(bot, channel, split_realname(row[2])[0])
         done = len(local) + len(everywhere)
+        done += _remove_linked(request, local)
         if request.channel and not only_global and actions.can_act(bot, request.channel):
             removed = {split_realname(r[2])[0].lower() for r in rows}
             info = next((i for c, i in bot.channel_info.items() if c.lower() == request.channel.lower()), {})
