@@ -13,7 +13,7 @@ from twisted.internet import reactor
 
 from core import channel_actions as actions
 from core import channel_settings as settings
-from core import help_queue, links, protections, undernet_tools
+from core import bot_commands, help_queue, links, protections, undernet_tools
 from core.ban_expiration_manager import mask_to_regex, user_forms
 from core.channel_commands import _build_mask, _place_ban
 from core.environment_config import config
@@ -134,6 +134,10 @@ def _tick(bot_id):
         help_queue.tick(bot)
     except Exception as e:
         logger.error(f"autobroadcast: {e}", exc_info=True)
+    try:
+        bot_commands.tick(bot)
+    except Exception as e:
+        logger.error(f"notes: {e}", exc_info=True)
     now = time.monotonic()
     for table, age in ((state.asked, 120), (state.warned, 900), (state.told, 600)):
         for key in [k for k, when in table.items() if now - when > age]:

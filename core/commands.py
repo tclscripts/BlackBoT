@@ -1,8 +1,8 @@
 import functools
 import time
-from core import channel_commands, help_queue, link_commands, links, module_commands, output, user_commands, user_lists
+from core import bot_commands, channel_commands, help_queue, link_commands, links, module_commands, output, user_commands, user_lists
 from core.ban_expiration_manager import split_realname
-from core.channel_settings import forget as forget_settings, parse_time
+from core.channel_settings import forget as forget_settings, get as channel_setting, parse_time
 from core.help import help_lines, man_lines, reply
 from core import Variables as v
 import threading
@@ -20,7 +20,7 @@ logger = get_logger("commands")
 def __getattr__(name):
     """The channel commands are functions of this module too, always in their latest version."""
     if name.startswith("cmd_"):
-        places = (user_commands, module_commands, link_commands, help_queue)
+        places = (user_commands, module_commands, link_commands, help_queue, bot_commands)
         return _unless_disabled(name, getattr(next((m for m in places if hasattr(m, name)), channel_commands), name))
     raise AttributeError(name)
 
@@ -648,6 +648,10 @@ def cmd_myset(self, channel, feedback, nick, host, msg):
                           else "✅ You get my answers the normal way again.")
         return
 
+    if setting in ("greet", "autoinvite", "noteexpire"):
+        self.send_message(feedback, bot_commands.change_setting(self, userId, setting, value))
+        return
+
     self.sql.sqlite_update_user_setting(self.botId, userId, setting, value)
     self.send_message(feedback, f"✅ Setting `{setting}` updated to: {value}")
 
@@ -969,11 +973,16 @@ def cmd_channels(self, channel, feedback, nick, host, msg):
         self.send_message(feedback, "🔍 No registered channels.")
         return
     joined_lower = {c.lower() for c in (self.channels or [])}
+    owner = self.sql.sqlite_has_access_flags(self.botId, result["userId"], "Nn")
 
     entries = []
     for chan_row in channels:
         chan = chan_row[0]
         flags = []
+        if channel_setting(self, chan, "invisible"):
+            if not owner:
+                continue
+            flags.append("invisible")
         if self.sql.sqlite_is_channel_suspended(chan):
             flags.append("🔒suspended")
         else:
@@ -1015,23 +1024,24 @@ def cmd_addchan(self, channel, feedback, nick, host, msg):
 
 
 def cmd_delchan(self, channel, feedback, nick, host, msg):
-    result = self.check_command_access(channel, nick, host, '3', feedback)
-    if not result:
-        return
-    sql_instance = result['sql']
+    if self.check_command_access(channel, nick, host, '3', feedback):
+        remove_channel(self, channel, feedback)
 
+
+def remove_channel(self, channel, feedback, reason=None):
+    """Leave the channel and forget everything stored for it."""
     try:
         canonical = self.sql.sqlite_find_channel_case_insensitive(self.botId, channel) or channel
     except Exception:
         canonical = channel
 
-    if not sql_instance.sqlite_validchan(canonical):
+    if not self.sql.sqlite_validchan(canonical):
         self.send_message(feedback, f"The channel '{channel}' is not added in my database.")
         return
 
     try:
         if any(c.lower() == canonical.lower() for c in (self.channels or [])):
-            self.part(canonical)
+            self.part(canonical, reason)
     except Exception:
         pass
 
@@ -1061,14 +1071,13 @@ def cmd_delchan(self, channel, feedback, nick, host, msg):
         self.channel_details = [arr for arr in self.channel_details if (arr[0] or "").lower() != canonical.lower()]
 
     try:
-        sql_instance.sqlite3_delchan(canonical, self.botId)
+        self.sql.sqlite3_delchan(canonical, self.botId)
         forget_settings(self, canonical)
     except Exception as e:
         self.send_message(feedback, f"DB error while removing '{canonical}': {e}")
         return
 
     self.send_message(feedback, f"Removed channel '{canonical}' from my database")
-
 
 
 def cmd_jump(self, channel, feedback, nick, host, msg):  # jump command

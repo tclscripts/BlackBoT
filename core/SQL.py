@@ -589,8 +589,7 @@ class SQL:
         return last_row_id
 
     def sqlite3_delchan(self, channel, botId):
-        query = "DELETE FROM CHANNELS WHERE channelName='{}' AND botId = '{}'".format(channel, botId)
-        self.sqlite3_execute(query)
+        self.sqlite3_update("DELETE FROM CHANNELS WHERE channelName = ? AND botId = ?", (channel, botId))
 
     ##
     # get stored channels
@@ -849,6 +848,16 @@ class SQL:
             self.sqlite3_update("DELETE FROM NOTES WHERE botId = ? AND userId = ? AND id = ?", (botId, userId, note_id))
         self._unread = None
 
+    def sqlite_expire_notes(self, botId):
+        """Remove the read notes of users who set noteexpire, when they are older than that. Returns how many."""
+        old = ("FROM NOTES WHERE botId = ? AND isRead = 1 AND added < ? - (SELECT CAST(s.settingValue AS INTEGER) "
+               "FROM USERSSETTINGS s WHERE s.botId = NOTES.botId AND s.userId = NOTES.userId AND s.setting = 'noteexpire')")
+        values = (botId, int(time.time()))
+        count = self.sqlite_select(f"SELECT COUNT(*) {old}", values)[0][0]
+        if count:
+            self.sqlite3_update(f"DELETE {old}", values)
+        return count
+
     def sqlite_aliases(self, botId):
         if self._aliases is None or botId not in self._aliases:
             found = {}
@@ -873,6 +882,21 @@ class SQL:
 
     def sqlite_set_bot_value(self, botId, name, value):
         self.sqlite3_insert("INSERT OR REPLACE INTO BOTVALUES (botId, name, value) VALUES (?, ?, ?)", (botId, name, value))
+
+    def sqlite_public_stats(self, botId, channel):
+        """1 when everybody may see the web statistics of the channel, 0 when not."""
+        if not self.sqlite_select("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'STATS_PRIVACY'"):
+            return 1
+        found = self.sqlite_select("SELECT MIN(public_stats) FROM STATS_PRIVACY WHERE botId = ? AND channel = ? "
+                                   "COLLATE NOCASE", (botId, channel))
+        return 1 if not found or found[0][0] is None else found[0][0]
+
+    def sqlite_set_public_stats(self, botId, channel, public):
+        if not self.sqlite_select("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'STATS_PRIVACY'"):
+            return
+        self.sqlite3_insert("INSERT OR IGNORE INTO STATS_PRIVACY (botId, channel) VALUES (?, ?)", (botId, channel))
+        self.sqlite3_update("UPDATE STATS_PRIVACY SET public_stats = ? WHERE botId = ? AND channel = ? COLLATE NOCASE",
+                            (public, botId, channel))
 
     def sqlite_channel_quote(self, channel, but):
         """(id, quote, author) of any quote added on the channel; the one with the id `but` only when there is no other."""

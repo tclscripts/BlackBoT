@@ -257,7 +257,7 @@ Every user with access can choose how to receive the bot's answers. The choice a
 
 `!help` shows each user only what they can use: the commands of their level, without those turned off on the channel. Each level includes the commands of the levels below it, with a few exceptions shown by `!man <command>`.
 
-A master has every command of the channels, on all of them, and can add or remove channels. The commands that concern the bot itself stay with the owners: `!restart`, `!die`, `!jump`, `!rehash`, `!broadcast`, `!bt`, `!cp`, `!link`, plugins and global bans.
+A master has every command of the channels, on all of them, and can add or remove channels. The commands that concern the bot itself stay with the owners: `!nick`, `!away`, `!restart`, `!die`, `!jump`, `!rehash`, `!broadcast`, `!bt`, `!cp`, `!link`, plugins and global bans.
 
 Users with access cannot be kicked or banned by the moderation commands or by the protections.
 
@@ -328,6 +328,7 @@ Global bans are reserved for the bot's owners. Masks that cover a user with acce
 | `!set <name> <value>` | Give a setting a value |
 | `!unset <name>` | Return a setting to its normal value |
 | `!show [name]` | Show what is set on the channel (op and above) |
+| `!purge <reason>` | The bot leaves the channel for good and forgets its users, settings and word lists. It asks for the same command again within a minute. |
 | `!antipub`, `!badword`, `!antispam`, `!badnick`, `!badident`, `!badhost`, `!badrealname`, `!badquitpart` `<add\|del\|list>` | Manage the word list of a protection |
 
 ### Automatic modules
@@ -408,7 +409,10 @@ You can only change users whose level is below your own.
 | `auth <user> <password>`, `deauth` | Log in and out (private message) |
 | `auth save` | Remember the current host |
 | `pass`, `newpass` | Set or change your password (private message) |
-| `!myset <setting> <value>` | Your own settings: `output`, `autologin`, `email`, `greet` and others |
+| `!myset <setting> <value>` | Your own settings: `output`, `autologin`, `email` and those below |
+| `!myset greet <text>` | Your own line, shown when you join a channel with `+greetline`; `reset` removes it |
+| `!myset autoinvite <on\|off>` | When somebody kicks you from a channel where you have access, the bot invites you back (it needs op) |
+| `!myset noteexpire <30d\|off>` | Remove the notes that you have read when they are older than this |
 
 ### Notes and aliases – logged-in users
 
@@ -449,6 +453,8 @@ With `-type 1` only users with access may vote. `!set +votegreet` tells users wh
 |---|---|
 | `!addchan`, `!delchan`, `!channels`, `!cycle` | Manage the bot's channels (masters too) |
 | `!rehash` | Load changed code and settings without leaving IRC |
+| `!nick <new nick>` | Change the bot's nick until the next restart. The permanent one is `BLACKBOT_NICKNAME` in `.env`. |
+| `!away [message\|off]` | Show or change the bot's away message; it is kept after a restart |
 | `!restart`, `!die`, `!jump` | Restart, stop, or change the server |
 | `!status`, `!uptime` | Resource usage and uptime (masters too) |
 | `!update check`, `!update start` | Check for a new version, or install it |
@@ -469,6 +475,9 @@ Settings belong to one channel and never affect the others. Everything is off un
 | `xbanlevel`, `xbantime` | Level and duration of the bans set through X |
 | `+showhandle`, `+showid`, `+showtime`, `+showcount`, `+showurl` | Add the user, the ban's ID, its duration, the kick counter or the channel's address to kick reasons |
 | `+autoop`, `+autovoice` | Give op or voice to everybody who joins |
+| `+greetline` | When a user with access joins, show the line they chose with `!myset greet` |
+| `+forward` | Show here the private messages that the bot receives from users without access. What starts with `!` and anything that looks like a login is left out, with at most 5 messages in 20 seconds. Owners only. |
+| `+invisible` | Leave the channel out of `!channels` (owners still see it) and out of the web statistics. Owners only. |
 | `general-bantime`, `general-banmask` | Duration and mask type for commands without their own |
 | `<command>-reason`, `<command>-bantime`, `<command>-banmask` | Values for one ban command, such as `b-bantime` |
 

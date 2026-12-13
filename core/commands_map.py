@@ -10,7 +10,7 @@ from core.environment_config import config
 # What "help" shows together, in this order. A command that is not here appears under "system".
 command_groups = {
     'channel': ['k', 'warn', 'o', 'v', 'ho', 'op', 'deop', 'voice', 'devoice', 'hop', 'hdeop', 'mode', 't', 'i',
-                'cycle', 'channels', 'addchan', 'delchan'],
+                'cycle', 'channels', 'addchan', 'delchan', 'purge'],
     'bans': [*BAN_COMMANDS, 'ub', 'sb', 'banlist', 'gag', 'ungag', 'ban', 'unban'],
     'settings': ['set', 'unset', 'show'],
     'protections': [*START_WORDS],
@@ -22,7 +22,7 @@ command_groups = {
     'account': ['hello', 'auth', 'deauth', 'pass', 'newpass', 'myset'],
     'channels': ['cp', 'link', 'enable', 'disable'],
     'tools': ['check', 'vote', 'note', 'alias', 'user', 'dns', 'ping', 'asn', 'version'],
-    'system': ['status', 'uptime', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
+    'system': ['status', 'uptime', 'nick', 'away', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
             'listplugins', 'plugininfo', 'loadplugin', 'unloadplugin', 'reloadplugin'],
 }
 
@@ -140,10 +140,13 @@ command_definitions = [
      'flags': '-', 'id': '27'},
 
     {'name': 'myset',
-     'description': 'Change your user settings.\nUsage: !myset <setting> <value>\nAllowed settings: email, greet, autologin (on|off), output (notice|chan|msg|reset), botlink, botlink_ip, botlink_port.\n'
-                    'Examples:\n  !myset output notice\n  !myset output show\n'
+     'description': 'Change your user settings.\nUsage: !myset <setting> <value>\nAllowed settings: email, greet, autologin (on|off), autoinvite (on|off), noteexpire (time|off), output (notice|chan|msg|reset), botlink, botlink_ip, botlink_port.\n'
+                    'Examples:\n  !myset output notice\n  !myset output show\n  !myset greet Good evening to all\n'
+                    '  !myset autoinvite on\n  !myset noteexpire 30d\n'
                     'Notes:\n- output is how you get my answers to commands on a channel: by notice, on the channel '
-                    'or in private. Only for you.\n- Some settings may require re-authentication.',
+                    'or in private. Only for you.\n- greet is a line that I show when you join a channel with +greetline; reset removes it.\n'
+                    '- autoinvite: when somebody kicks you from a channel where you have access, I invite you back.\n'
+                    '- noteexpire: notes that you have read are removed when they are older than this.\n- Some settings may require re-authentication.',
      'flags': '-', 'id': '28'},
 
     {'name': 'update',
@@ -432,6 +435,13 @@ _add(126, 'bt', 'Nn', 'Autobroadcast: messages shown on all channels now and the
      'Usage: !bt <on|off|add|list|del|time> [text|number|time]\nExamples:\n  !bt add Visit our site: http://example.org\n'
      '  !bt on\n  !bt time 3h\n  !bt del 2\nNotes: Not shown on quiet channels, nor on those with !set +silent. '
      '%chan% and %botnick% are filled in; ~ starts a new line.')
+_add(127, 'nick', 'Nn', 'Change my nick.\nUsage: !nick <new nick>\n'
+     'Notes: The new nick stays until I am restarted. The permanent one is in the .env file of the bot: BLACKBOT_NICKNAME.')
+_add(128, 'away', 'Nn', 'Show or change my away message.\nUsage: !away [message|off]\n'
+     'Examples:\n  !away Helping on #help\n  !away off\nNotes: It is kept after a restart. Without a message it shows the one used now.')
+_add(129, 'purge', 'NnmM', 'Make me leave a channel for good and forget its users, settings and word lists.\n'
+     'Usage: !purge <reason>\nExamples:\n  !purge we moved to another channel\n'
+     'Notes: This cannot be undone, so I ask for the same command again within a minute.')
 for _command in command_definitions:
     if _command['name'] in command_groups['channel'] + command_groups['bans'] + command_groups['settings'] \
             + command_groups['protections'] + command_groups['users'] + command_groups['automatic'] + command_groups['queue'] + ['vote', 'enable', 'disable'] \

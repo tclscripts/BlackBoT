@@ -13,7 +13,7 @@ from core.help import wrap
 from core.module_commands import _exceptions, _known_command, _switch, _usage
 
 # settings that belong to one channel and are never copied
-_OWN = {"backchan", "chanlink", "kickcount", "joincount"}
+_OWN = {"backchan", "chanlink", "kickcount", "joincount", *settings.OF_OWNERS}
 
 
 def _joined(bot, name):

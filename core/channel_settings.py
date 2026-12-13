@@ -245,7 +245,13 @@ SETTINGS.update({
     "silent": Setting("flag", False, "The messages of bt (autobroadcast) are not shown on this channel."),
     "quoteofday": Setting("flag", False, "Show now and then a quote that was added on this channel with quote add."),
     "quoteofday-showtime": Setting("time", "1d", "quoteofday: the time between two quotes."),
+    "greetline": Setting("flag", False, "When a user with access joins, show the line that they chose with myset greet."),
+    "forward": Setting("flag", False, "Show on this channel the private messages that the bot gets from users without access. "
+                                      "Only the bot's owners set it."),
+    "invisible": Setting("flag", False, "Leave this channel out of the list of channels and out of the web statistics. "
+                                        "Only the bot's owners set it."),
 })
+OF_OWNERS = ("forward", "invisible")  # flags that only the bot's owners change
 for _name, _prot in PROTECTIONS.items():
     _extra = ""
     if _prot.method:

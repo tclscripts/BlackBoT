@@ -13,7 +13,7 @@ from functools import lru_cache
 from twisted.internet import reactor, threads
 
 from core import channel_actions as actions
-from core import automodes, channel_modules, module_commands, user_lists
+from core import automodes, bot_commands, channel_modules, module_commands, user_lists
 from core import channel_settings as settings
 from core.channel_commands import Request, _build_mask, _place_ban
 from core.channel_settings import PROTECTIONS
@@ -475,6 +475,10 @@ def before(bot, command, prefix, params):
         except Exception as e:
             logger.error(f"{command}: {e}", exc_info=True)
     try:
+        bot_commands.before(bot, command, user, params)
+    except Exception as e:
+        logger.error(f"{command}: {e}", exc_info=True)
+    try:
         channel_modules.before(bot, command, user, params)
         if command == "PRIVMSG" and user:
             module_commands.run_alias(bot, prefix, user, params)
@@ -484,6 +488,10 @@ def before(bot, command, prefix, params):
 
 def after(bot, command, prefix, params):
     """Called when the bot knows the user: after a join, a new nick or a WHO reply."""
+    try:
+        bot_commands.after(bot, command, _user(prefix), params)
+    except Exception as e:
+        logger.error(f"{command}: {e}", exc_info=True)
     try:
         if command == "RPL_WHOREPLY" and len(params) >= 8:
             if any(nick == params[5].lower() for _, nick in _state(bot).joined):

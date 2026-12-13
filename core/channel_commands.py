@@ -119,7 +119,8 @@ def cmd_set(request):
     if not request.args:
         flags = [n for n, s in SETTINGS.items() if s.kind == "flag"]
         of_modules = {n for names in settings.MODULES.values() for n in names}
-        flags = [n for n in flags if n not in PROTECTIONS and n not in of_modules]
+        flags = [n for n in flags if n not in PROTECTIONS and n not in of_modules
+                 and (n not in settings.OF_OWNERS or request.is_owner())]
         of_others = {*BAN_COMMANDS, *(p.prefix for p in PROTECTIONS.values())}
         own = [n for n in SETTINGS if SETTINGS[n].kind != "flag" and n.rsplit("-", 1)[0] not in of_others
                and n not in of_modules and SETTINGS[n].kind != "long"]
@@ -139,6 +140,8 @@ def cmd_set(request):
         sign = request.args[0][0]
         if sign not in "+-":
             request.say(f"{name} is {_shown(request, name)}. Change it with {config.char}set +{name} or -{name}")
+            return
+        if not _may_change(request, name):
             return
         if name in ("xonly", "xtools") and sign == "+" and not (config.undernet_auth_enabled and request.bot.authenticated):
             request.say(f"I am not logged in to X, so {name} cannot work.")
@@ -161,7 +164,21 @@ def cmd_set(request):
             request.say(wrong)
             return
     settings.put(request.bot, request.channel, name, value, request.handle)
+    if name == "invisible":
+        _follow_invisible(request)
     request.say(f"✅ {name} on {request.channel}: {_shown(request, name)}")
+
+
+def _follow_invisible(request):
+    from core.bot_commands import made_invisible  # it needs this file itself
+    made_invisible(request.bot, request.channel, settings.get(request.bot, request.channel, "invisible"))
+
+
+def _may_change(request, name):
+    if name not in settings.OF_OWNERS or request.is_owner():
+        return True
+    request.say(f"Only the bot's owners set {name}.")
+    return False
 
 
 def _wrong_backchan(request, value):
@@ -183,8 +200,10 @@ def cmd_unset(request):
     name = _setting(request, request.args[0])
     if name == "chanlink":
         request.say(f"The bot's owners do that: {config.char}link del {request.channel}")
-    elif name:
+    elif name and _may_change(request, name):
         settings.put(request.bot, request.channel, name, None)
+        if name == "invisible":
+            _follow_invisible(request)
         request.say(f"✅ {name} on {request.channel} is back to normal: {_shown(request, name)}")
 
 
