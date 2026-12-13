@@ -63,6 +63,7 @@ def _plan(bot, channel, nick, mode):
 
 
 def _give(bot, key):
+    from core.channel_modules import gagged
     from core.protections import just_punished
     plan = _planned.pop(key, {})
     rows = {r[1]: r for r in list(bot.channel_details) if r[0].lower() == key}
@@ -71,7 +72,8 @@ def _give(bot, key):
         return
     give = [(mode, nick) for nick, mode in plan.items()
             if nick in rows and SYMBOLS[mode] not in (rows[nick][4] or "")
-            and not just_punished(bot, channel, nick, rows[nick][3] or "")]
+            and not just_punished(bot, channel, nick, rows[nick][3] or "")
+            and not (mode == "v" and gagged(bot, channel, nick, rows[nick][2] or "*", rows[nick][3] or ""))]
     at_once = bot.supported.getFeature("MODES", 3) or 3
     for start in range(0, len(give), at_once):
         part = give[start:start + at_once]

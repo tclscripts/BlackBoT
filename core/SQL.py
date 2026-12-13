@@ -10,6 +10,8 @@ logger = get_logger("sql")
 
 
 class SQL:
+    _aliases = None  # bot id -> user id -> name -> commands; read once
+    _unread = None  # bot id -> user id -> unread notes
     lists_version = 0  # grows with every change of the ignored and exempt masks
 
     def __init__(self, sqlite3_database, pool_size=5):
@@ -774,6 +776,85 @@ class SQL:
         self.sqlite3_update("DELETE FROM EXEMPTS WHERE botId = ? AND id = ?", (botId, exempt_id))
         self.lists_version += 1
 
+    # votes, notes and aliases
+    def sqlite_votes(self, botId, channel, only_open=False):
+        """(id, name, options, only users with access, added by, end or 0, closed)"""
+        return self.sqlite_select(
+            "SELECT v.id, v.name, v.options, v.onlyAccess, v.addedBy, v.ends, v.closed FROM VOTES v "
+            "JOIN CHANNELS c ON c.id = v.channelId WHERE v.botId = ? AND c.channelName = ? COLLATE NOCASE"
+            + (" AND v.closed = 0 AND (v.ends = 0 OR v.ends > ?)" if only_open else "") + " ORDER BY v.id",
+            (botId, channel) + ((int(time.time()),) if only_open else ())) or []
+
+    def sqlite_add_vote(self, botId, channel, name, options, only_access, who, ends):
+        return self.sqlite3_insert(
+            "INSERT INTO VOTES (botId, channelId, name, options, onlyAccess, addedBy, added, ends) SELECT ?, id, ?, ?, ?, ?, "
+            "?, ? FROM CHANNELS WHERE botId = ? AND channelName = ? COLLATE NOCASE",
+            (botId, name, options, int(only_access), who, int(time.time()), ends, botId, channel))
+
+    def sqlite_change_vote(self, vote_id, ends, closed):
+        self.sqlite3_update("UPDATE VOTES SET ends = ?, closed = ? WHERE id = ?", (ends, int(closed), vote_id))
+
+    def sqlite_remove_vote(self, vote_id):
+        self.sqlite3_update("DELETE FROM VOTECHOICES WHERE voteId = ?", (vote_id,))
+        self.sqlite3_update("DELETE FROM VOTES WHERE id = ?", (vote_id,))
+
+    def sqlite_vote_choices(self, vote_id):
+        return self.sqlite_select("SELECT nick, letter, added FROM VOTECHOICES WHERE voteId = ? ORDER BY id", (vote_id,)) or []
+
+    def sqlite_cast_vote(self, vote_id, nick, who, host, letter):
+        """False when this user, or somebody from the same host, has voted before."""
+        if self.sqlite_select("SELECT 1 FROM VOTECHOICES WHERE voteId = ? AND (who = ? OR host = ?)", (vote_id, who, host)):
+            return False
+        self.sqlite3_insert("INSERT INTO VOTECHOICES (voteId, nick, who, host, letter, added) VALUES (?, ?, ?, ?, ?, ?)",
+                            (vote_id, nick, who, host, letter, int(time.time())))
+        return True
+
+    def sqlite_username(self, botId, userId):
+        found = self.sqlite_select("SELECT username FROM USERS WHERE botId = ? AND id = ?", (botId, userId))
+        return found[0][0] if found else None
+
+    def sqlite_notes(self, botId, userId):
+        return self.sqlite_select("SELECT id, sender, text, added, isRead FROM NOTES WHERE botId = ? AND userId = ? "
+                                  "ORDER BY id", (botId, userId)) or []
+
+    def sqlite_unread_notes(self, botId):
+        if self._unread is None or botId not in self._unread:
+            rows = self.sqlite_select("SELECT userId, COUNT(*) FROM NOTES WHERE botId = ? AND isRead = 0 GROUP BY userId",
+                                      (botId,))
+            self._unread = {**(self._unread or {}), botId: dict(rows or ())}
+        return self._unread[botId]
+
+    def sqlite_add_note(self, botId, userId, sender, text):
+        self.sqlite3_insert("INSERT INTO NOTES (botId, userId, sender, text, added) VALUES (?, ?, ?, ?, ?)",
+                            (botId, userId, sender, text, int(time.time())))
+        self._unread = None
+
+    def sqlite_read_note(self, botId, note_id):
+        self.sqlite3_update("UPDATE NOTES SET isRead = 1 WHERE botId = ? AND id = ?", (botId, note_id))
+        self._unread = None
+
+    def sqlite_remove_notes(self, botId, userId, note_ids):
+        for note_id in note_ids:
+            self.sqlite3_update("DELETE FROM NOTES WHERE botId = ? AND userId = ? AND id = ?", (botId, userId, note_id))
+        self._unread = None
+
+    def sqlite_aliases(self, botId):
+        if self._aliases is None or botId not in self._aliases:
+            found = {}
+            for user_id, name, commands in self.sqlite_select(
+                    "SELECT userId, name, commands FROM ALIASES WHERE botId = ?", (botId,)) or ():
+                found.setdefault(user_id, {})[name] = commands
+            self._aliases = {**(self._aliases or {}), botId: found}
+        return self._aliases[botId]
+
+    def sqlite_set_alias(self, botId, userId, name, commands):
+        """None removes it."""
+        self.sqlite3_update("DELETE FROM ALIASES WHERE botId = ? AND userId = ? AND name = ?", (botId, userId, name))
+        if commands:
+            self.sqlite3_insert("INSERT INTO ALIASES (botId, userId, name, commands) VALUES (?, ?, ?, ?)",
+                                (botId, userId, name, commands))
+        self._aliases = None
+
     def sqlite_validchan(self, channel):
         query = "SELECT id FROM CHANNELS WHERE channelName = ? COLLATE NOCASE"
         check = self.sqlite_select(query, (channel,))
@@ -1163,10 +1244,13 @@ class SQL:
             "DELETE FROM USERLOGINS WHERE botId = ? AND userId = ?",
             "DELETE FROM SUSPENDS WHERE botId = ? AND userId = ?",
             "DELETE FROM AUTOMODES WHERE botId = ? AND userId = ?",
+            "DELETE FROM NOTES WHERE botId = ? AND userId = ?",
+            "DELETE FROM ALIASES WHERE botId = ? AND userId = ?",
             "DELETE FROM USERS WHERE botId = ? AND id = ?"
         ]
         for q in queries:
             self.sqlite3_update(q, (botId, userId))
+        self._unread = self._aliases = None
 
     def sqlite_get_channel_info(self, botId, channel):
         query = """
@@ -1496,6 +1580,21 @@ class SQL:
             id INTEGER PRIMARY KEY AUTOINCREMENT, botId INTEGER NOT NULL, channelId INTEGER, mask TEXT NOT NULL,
             addedBy TEXT, added INTEGER, expires INTEGER NOT NULL DEFAULT 0, reason TEXT,
             FOREIGN KEY (channelId) REFERENCES CHANNELS(id) ON DELETE CASCADE)""")
+        of_channel = "FOREIGN KEY (channelId) REFERENCES CHANNELS(id) ON DELETE CASCADE"
+        of_user = "FOREIGN KEY (userId) REFERENCES USERS(id) ON DELETE CASCADE"
+        self.sqlite3_execute(f"""CREATE TABLE IF NOT EXISTS VOTES (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, botId INTEGER NOT NULL, channelId INTEGER NOT NULL, name TEXT NOT NULL,
+            options TEXT NOT NULL, onlyAccess INTEGER NOT NULL DEFAULT 0, addedBy TEXT, added INTEGER,
+            ends INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0, {of_channel})""")
+        self.sqlite3_execute("""CREATE TABLE IF NOT EXISTS VOTECHOICES (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, voteId INTEGER NOT NULL, nick TEXT, who TEXT NOT NULL, host TEXT,
+            letter TEXT NOT NULL, added INTEGER, FOREIGN KEY (voteId) REFERENCES VOTES(id) ON DELETE CASCADE)""")
+        self.sqlite3_execute(f"""CREATE TABLE IF NOT EXISTS NOTES (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, botId INTEGER NOT NULL, userId INTEGER NOT NULL, sender TEXT,
+            text TEXT NOT NULL, added INTEGER, isRead INTEGER NOT NULL DEFAULT 0, {of_user})""")
+        self.sqlite3_execute(f"""CREATE TABLE IF NOT EXISTS ALIASES (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, botId INTEGER NOT NULL, userId INTEGER NOT NULL, name TEXT NOT NULL,
+            commands TEXT NOT NULL, {of_user})""")
         if "addedBy" not in [column[1] for column in self.sqlite_select("PRAGMA table_info(IGNORES)") or ()]:
             self.sqlite3_execute("ALTER TABLE IGNORES ADD COLUMN addedBy TEXT")
         self.sqlite3_execute(bans_local)

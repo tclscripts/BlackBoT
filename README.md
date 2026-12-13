@@ -6,6 +6,7 @@ BlackBoT brings the commands and protections of the [BlackTools](https://github.
 
 - **Moderation** – kicks, 12 types of ban, sticky and timed bans, regular expressions, global bans
 - **24 protections** – advertising, bad words, floods, join floods, bad nicknames, proxies and more, each with its own settings per channel
+- **Channel automation** – channel limit, topic, greetings, announcements, clone scan, idle users, bad channels, votes
 - **Undernet X support** – log in to X, and kick, ban and set topics through it
 - **Built-in manual** – `!man` explains every command and setting on IRC
 - **Web statistics** – activity pages for each channel and user
@@ -18,7 +19,7 @@ BlackBoT brings the commands and protections of the [BlackTools](https://github.
 
 **Tutorial:** [Create your bot in 6 steps](#create-your-bot-in-6-steps) · [Undernet: logging in to X](#undernet-logging-in-to-x) · [Keep the bot running](#keep-the-bot-running) · [Add another bot](#add-another-bot) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting)
 
-**Reference:** [Using commands](#using-commands) · [Access levels](#access-levels) · [Commands](#command-reference) · [Channel settings](#channel-settings) · [Protections](#protections) · [Web statistics](#web-statistics) · [Maintenance](#maintenance) · [Privacy](#privacy)
+**Reference:** [Using commands](#using-commands) · [Access levels](#access-levels) · [Commands](#command-reference) · [Channel settings](#channel-settings) · [Protections](#protections) · [Automatic modules](#automatic-modules) · [Web statistics](#web-statistics) · [Maintenance](#maintenance) · [Privacy](#privacy)
 
 ## Create your bot in 6 steps
 
@@ -295,6 +296,8 @@ Syntax: `!<command> <nick|mask> [time] [global] [reason]`. Times look like `30m`
 | `!ub <nick\|mask\|ID> [global]` | Remove bans (also `!unban`) |
 | `!sb <nick\|mask\|ID> [global]` | Search the stored bans |
 | `!banlist [all\|global\|regex\|<who set them>] [page]` | List the stored bans |
+| `!gag <nick> [time] [reason]`, `!gag list` | Let a user stay without writing, normally for 10 minutes |
+| `!ungag <nick\|mask>` | Let them write again |
 | `!ban <nick\|mask\|regex> [options]` | Ban with options: `-regex -sticky -d 1h30m -reason "text" -g` |
 
 Examples:
@@ -319,6 +322,23 @@ Global bans are reserved for the bot's owners. Masks that cover a user with acce
 | `!unset <name>` | Return a setting to its normal value |
 | `!show [name]` | Show what is set on the channel (op and above) |
 | `!antipub`, `!badword`, `!antispam`, `!badnick`, `!badident`, `!badhost`, `!badrealname`, `!badquitpart` `<add\|del\|list>` | Manage the word list of a protection |
+
+### Automatic modules
+
+What each one does is described in [Automatic modules](#automatic-modules).
+
+| Command | Action | Access |
+|---|---|---|
+| `!limit <on\|off\|set <number>>` | Keep the channel limit above the number of users | Admin |
+| `!topic [set [text]\|unset]` | Store the topic that the bot brings back | Op |
+| `!r` | Set the stored topic now | Op |
+| `!greet`, `!leave` `<on\|off\|set <message>\|unset>` | Message for those who join or part | Admin |
+| `!anunt <on\|off\|add\|del\|list> [text\|number]` | Announcements shown now and then | Admin |
+| `!clonescan [on\|off\|add\|del\|list] [mask\|number]` | Scan for clones now; manage the exceptions | Admin |
+| `!badchan <on\|off\|add\|regex\|del\|list> [channel\|number] [global] [reason]` | Channels whose users may not stay here | Manager |
+| `!idle <+o\|+v\|+ho\|+b>` or `-`, `!idle <add\|del\|list> [nick\|mask\|number]` | Act on idle users; manage the exceptions | Manager |
+| `!private <on\|off\|add\|del\|list> [nick\|mask\|number]` | Let in only known users | Manager |
+| `/msg MyBot voiceme #channel` | Ask for voice, where `+voiceme` is set | Everybody |
 
 ### Messages
 
@@ -358,6 +378,39 @@ You can only change users whose level is below your own.
 | `auth save` | Remember the current host |
 | `pass`, `newpass` | Set or change your password (private message) |
 | `!myset <setting> <value>` | Your own settings: `output`, `autologin`, `email`, `greet` and others |
+
+### Notes and aliases – logged-in users
+
+| Command | Action |
+|---|---|
+| `!note send <user>[,<user>] <text>` | Leave a note for another user, or for yourself |
+| `!note inbox`, `!note read <number>`, `!note del <number\|all>` | Read and remove your notes |
+| `!alias add <name> <command> [\| <command>]` | Create your own command |
+| `!alias list`, `!alias del <name>` | List or remove your aliases |
+
+An alias runs with your own access. `%1%` stands for the first word written after it, `%2%` for the second and `%*%` for all of them:
+
+```
+!alias add lamer b %1% 2d You are a lamer
+!lamer badguy
+```
+
+### Votes
+
+An admin turns votes on with `!vote on` and opens one:
+
+```
+!vote add Pizza or pasta? -option Pizza -option Pasta -time 2d
+```
+
+| Command | Action | Access |
+|---|---|---|
+| `!vote list`, `!vote <number>` | Open and past votes; the options and result of one | Everybody |
+| `!vote <number> <letter>` | Vote, once for each user and host | Everybody |
+| `!vote end <number>`, `!vote time <number> <DD/MM/YY HH:MM\|2d>` | End a vote, or change its end | Admin |
+| `!vote list <number>`, `!vote del <number>` | Who voted; remove a vote | Admin |
+
+With `-type 1` only users with access may vote. `!set +votegreet` tells users who join about the open votes.
 
 ### Bot administration – owners
 
@@ -441,6 +494,28 @@ Users with access are never punished, unless their access is suspended, and neit
 ```
 
 A list starts with a few common entries when its protection is first turned on.
+
+## Automatic modules
+
+These work by themselves once they are turned on for a channel. `!man <module>` lists the settings of each, with their current values.
+
+| Module | Turn on | What it does |
+|---|---|---|
+| Limit | `!limit on` | Keeps 10 free places (`limit-default`), checked once a minute, so that clones cannot flood in |
+| Topic | `!topic set <text>`, `!set +autotopic` | Brings the stored topic back after somebody changes it. `!set topicrefresh 12h` also sets it again periodically. |
+| Greet, leave | `!greet set <message>`, `!greet on` | Sends a message to those who join or part. It may contain `%nick%`, `%chan%`, `%countchan%`, `%count%` and `%time%`. |
+| Announcements | `!anunt add <text>`, `!anunt on` | Shows the messages in turn, every 52 minutes (`anunt-showtime`), only while there is activity |
+| Clone scan | `!clonescan on` | Every 45 minutes, bans hosts with 3 or more users (`clonescan-maxclone`) |
+| Bad channels | `!badchan add #channel`, `!badchan on` | Asks users who are also on a listed channel to leave it, and bans them after 30 seconds if they stay |
+| Idle | `!idle +v`, `+o`, `+ho`, `+b` | Takes voice, op or halfop from idle users, or bans idle users who have none |
+| Private | `!private on` | Bans everybody who joins without access or an exception |
+| Voice on request | `!set +voiceme` | Users logged in to X ask for voice on a moderated channel |
+| Voice for activity | `!set +voiceonmsg` | Gives voice after 7 lines, and takes it after 35 minutes without one |
+| Anti-take | `!set +dontdeop`, `!set +dontop` | Ops without access on the bot may not take op from others, or give it |
+
+Bad channels and idle times are read from the IRC server with `/whois`, one user every 5 seconds, so on a large channel a full check takes a while. Secret channels are not visible to the bot.
+
+Users with access and those on the `!exempt` list are never banned by these modules.
 
 ## Web statistics
 

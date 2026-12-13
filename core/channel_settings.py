@@ -140,6 +140,88 @@ SETTINGS.update({
     "antispam-message": Setting("text", "Welcome! Please do not reply to this message, it is a test for spambots.",
                                 "antispam: the message of spamjoinmessage."),
 })
+# command or module -> its settings; the first ones turn it on
+MODULES = {
+    "limit": ("limit", "limit-default"),
+    "topic": ("autotopic", "topicrefresh"),
+    "greet": ("greet", "greet-message", "greet-method"),
+    "leave": ("leave", "leave-message", "leave-method"),
+    "anunt": ("anunt", "anunt-showtime"),
+    "clonescan": ("clonescan", "clonescan-maxclone", "clonescan-scantime", "clonescan-bantime", "clonescan-reason"),
+    "badchan": ("antibadchan", "badchan-bmethod", "badchan-banwait", "badchan-scantime", "badchan-bantime",
+                "badchan-banmask", "badchan-reason", "showbadchan"),
+    "idle": ("idleop", "idlevoice", "idlehalfop", "idleban", "idleopmax", "idlevoicemax", "idlehalfopmax", "idlebanmax",
+             "idle-scantime", "idleban-bantime", "idleban-reason"),
+    "gag": ("gag-bantime", "gag-banmask", "gag-reason"),
+    "private": ("private", "private-bantime", "private-reason"),
+    "voiceme": ("voiceme", "nologged", "onlyonmode", "voiceme-showtime"),
+    "voiceonmsg": ("voiceonmsg", "voiceonmsg-linenum", "voiceonmsg-idletime"),
+    "antitake": ("dontdeop", "dontop"),
+    "vote": ("vote", "votegreet"),
+}
+SETTINGS.update({
+    "limit": Setting("flag", False, "Keep the channel's limit a little above the number of users, so that a flood of "
+                                    "clones cannot come in at once."),
+    "limit-default": Setting("number", 10, "limit: how many places stay free."),
+    "autotopic": Setting("flag", False, "Bring back the topic stored with topic set when somebody changed it. It is checked "
+                                        "when a user joins."),
+    "topic-text": Setting("long", "", "The topic that autotopic brings back (topic set <text>)."),
+    "topicrefresh": Setting("time", "", "Set the stored topic again each time this period passes, such as 12h."),
+    "greet": Setting("flag", False, "Send the message of greet set to everybody who joins."),
+    "greet-message": Setting("long", "", "greet: the message. It may contain %nick%, %chan%, %count% (joins counted), "
+                                         "%countchan% (users now) and %time%; ~ starts a new line."),
+    "greet-method": Setting("way", "NOTICE", "greet: how the message is sent."),
+    "leave": Setting("flag", False, "Send the message of leave set to everybody who parts."),
+    "leave-message": Setting("long", "", "leave: the message. It may contain %nick% and %chan%; ~ starts a new line."),
+    "leave-method": Setting("way", "NOTICE", "leave: how the message is sent."),
+    "anunt": Setting("flag", False, "Show the messages of anunt add on the channel, one at a time, when there is activity."),
+    "anunt-showtime": Setting("time", "52m", "anunt: the time between two messages."),
+    "clonescan": Setting("flag", False, "Look for clones now and then, and ban them. Hidden hosts of Undernet are left alone."),
+    "clonescan-maxclone": Setting("number", 3, "clonescan: from how many users with the same host they are clones."),
+    "clonescan-scantime": Setting("time", "45m", "clonescan: the time between two scans."),
+    "clonescan-bantime": Setting("time", "3h", "clonescan: the time of the bans."),
+    "clonescan-reason": Setting("text", "Excessive connections from your host. Clones are prohibited!",
+                                "clonescan: the reason of the bans."),
+    "antibadchan": Setting("flag", False, "Ban users who are also on one of the channels of badchan add. The bot asks the "
+                                          "server (WHOIS) where each user is, when they join and now and then."),
+    "badchan-bmethod": Setting("number", 1, "badchan: 1 asks the user to leave that channel and bans later, 2 bans at once."),
+    "badchan-banwait": Setting("number", 30, "badchan: seconds to leave the channel before the ban."),
+    "badchan-scantime": Setting("time", "45m", "badchan: the time between two checks of everybody."),
+    "badchan-bantime": Setting("time", "6h", "badchan: the time of the bans."),
+    "badchan-banmask": Setting("mask", "1", "badchan: mask type of the bans."),
+    "badchan-reason": Setting("text", "You have been found co-channeling in one or more blacklisted channels",
+                              "badchan: the reason when the channel has none of its own."),
+    "showbadchan": Setting("flag", False, "badchan: tell the channel's ops on which channel the user was found."),
+    "idleop": Setting("flag", False, "Take op from who is idle for longer than idleopmax."),
+    "idlevoice": Setting("flag", False, "Take voice from who is idle for longer than idlevoicemax."),
+    "idlehalfop": Setting("flag", False, "Take halfop from who is idle for longer than idlehalfopmax."),
+    "idleban": Setting("flag", False, "Ban who has neither op nor voice and is idle for longer than idlebanmax."),
+    "idleopmax": Setting("time", "60m", "idle: how long ops may be idle."),
+    "idlevoicemax": Setting("time", "30m", "idle: how long users with voice may be idle."),
+    "idlehalfopmax": Setting("time", "30m", "idle: how long halfops may be idle."),
+    "idlebanmax": Setting("time", "30m", "idle: how long the others may be idle, with +idleban."),
+    "idle-scantime": Setting("time", "45m", "idle: the time between two checks."),
+    "idleban-bantime": Setting("time", "10m", "idle: the time of the bans."),
+    "idleban-reason": Setting("text", "You are not permitted to idle in here.", "idle: the reason of the bans."),
+    "gag-bantime": Setting("time", "10m", "gag: the time when none is given."),
+    "gag-banmask": Setting("mask", "2", "gag: mask type."),
+    "gag-reason": Setting("text", "breaking the channel rules", "gag: the reason when none is given."),
+    "private": Setting("flag", False, "Ban everybody who joins without access on the bot, except those of private add."),
+    "private-bantime": Setting("time", "60m", "private: the time of the bans."),
+    "private-reason": Setting("text", "Restricted Channel", "private: the reason of the bans."),
+    "voiceme": Setting("flag", False, "Users logged in to X with a hidden host get voice with /msg <bot> voiceme <#channel>. "
+                                      "While the channel is moderated (+m) the bot tells them so."),
+    "nologged": Setting("flag", False, "voiceme: also for users who are not logged in to X."),
+    "onlyonmode": Setting("flag", False, "voiceme: only while the channel is moderated (+m)."),
+    "voiceme-showtime": Setting("time", "25m", "voiceme: the time between two messages about it, while there is activity."),
+    "voiceonmsg": Setting("flag", False, "Give voice to active users, after some lines, and take it when they are idle."),
+    "voiceonmsg-linenum": Setting("number", 7, "voiceonmsg: how many lines, with at most 5 minutes between them."),
+    "voiceonmsg-idletime": Setting("time", "35m", "voiceonmsg: after how long without a line the voice is taken."),
+    "dontdeop": Setting("flag", False, "Ops without access on the bot may not take op from others: they lose theirs."),
+    "dontop": Setting("flag", False, "Ops without access on the bot may not give op to others: both lose it."),
+    "vote": Setting("flag", False, "Let users vote on the channel (vote)."),
+    "votegreet": Setting("flag", False, "Tell users who join which votes are open."),
+})
 for _name, _prot in PROTECTIONS.items():
     _extra = ""
     if _prot.method:
@@ -161,6 +243,8 @@ for _name, _ban in BAN_COMMANDS.items():
 SYNTAX = {
     "flag": "!set +{0} | !set -{0}",
     "text": "!set {0} <text>",
+    "long": "!set {0} <text>",
+    "way": "!set {0} <NOTICE|PRIVMSG>",
     "time": "!set {0} <time, such as 30m, 12h, 7d; 0 is permanent>",
     "number": "!set {0} <number>",
     "mask": "!set {0} <1-5>",
@@ -169,7 +253,13 @@ SYNTAX = {
     "modes": "!set {0} <modes, such as m or mr>",
 }
 _NUMBERS = {"xbanlevel": (1, 500), "xbantime": (0, 336), "antilongtextmax": (30, 450), "anticaps-percent": (10, 100),
-            "repetitivechars-char": (3, 200), "quitpartmsgflood-char": (20, 400), "badnick-banwait": (0, 600)}
+            "repetitivechars-char": (3, 200), "quitpartmsgflood-char": (20, 400), "badnick-banwait": (0, 600),
+            "limit-default": (2, 500), "clonescan-maxclone": (2, 50), "badchan-bmethod": (1, 2), "badchan-banwait": (10, 600),
+            "voiceonmsg-linenum": (1, 100)}
+# these are periods of the bot's own work: at least this many seconds
+_PERIODS = {"anunt-showtime": 300, "clonescan-scantime": 300, "badchan-scantime": 900, "idle-scantime": 600, "topicrefresh": 1800,
+            "voiceme-showtime": 300, "idleopmax": 300, "idlevoicemax": 300, "idlehalfopmax": 300, "idlebanmax": 300,
+            "voiceonmsg-idletime": 300}
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 # bot id -> channel in lower case -> name -> value. Read from the database once.
@@ -203,6 +293,12 @@ def parse_value(name, text):
     kind = SETTINGS[name].kind
     if kind == "time" and parse_time(text) is None:
         return None, "The time looks like 30m, 12h or 7d; 0 is permanent."
+    if name in _PERIODS and parse_time(text) < _PERIODS[name]:
+        return None, f"It must be at least {show_time(_PERIODS[name])}."
+    if kind == "way":
+        text = text.upper()
+        if text not in ("NOTICE", "PRIVMSG"):
+            return None, "It is NOTICE or PRIVMSG."
     if kind == "mask" and text not in map(str, MASKS):
         return None, "Mask types: " + " ; ".join(f"{n} = {m}" for n, m in MASKS.items())
     if kind == "method" and text not in map(str, METHODS):
@@ -217,8 +313,9 @@ def parse_value(name, text):
         low, high = _NUMBERS[name]
         if not text.isdigit() or not low <= int(text) <= high:
             return None, f"It must be a number from {low} to {high}."
-    if kind == "text" and len(text.encode()) > 200:
-        return None, "The text is too long (at most 200 bytes)."
+    longest = {"text": 200, "long": 400}.get(kind)
+    if longest and len(text.encode()) > longest:
+        return None, f"The text is too long (at most {longest} bytes)."
     return text, None
 
 
@@ -269,6 +366,10 @@ def forget(bot, channel):
     """The channel was deleted; the database removes its settings by itself."""
     _values.get(bot.botId, {}).pop(channel.lower(), None)
     _words.pop(bot.botId, None)
+
+
+def seconds(bot, channel, name):
+    return parse_time(get(bot, channel, name)) or 0
 
 
 def rate(bot, channel, name):

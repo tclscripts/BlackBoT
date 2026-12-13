@@ -79,6 +79,7 @@ def command(needs_channel=True, needs_args=False):
                 return
             joined = next((c for c in bot.channels or [] if c.lower() == channel.lower()), None)
             request = Request(bot, joined, feedback, nick, access, (msg or "").strip())
+            request.host = host
             if needs_channel and not joined:
                 request.say(f"I am not on {channel}.")
             elif needs_args and not request.args:
@@ -112,11 +113,14 @@ def _shown(request, name):
 def cmd_set(request):
     if not request.args:
         flags = [n for n, s in SETTINGS.items() if s.kind == "flag"]
-        flags = [n for n in flags if n not in PROTECTIONS]
+        of_modules = {n for names in settings.MODULES.values() for n in names}
+        flags = [n for n in flags if n not in PROTECTIONS and n not in of_modules]
         of_others = {*BAN_COMMANDS, *(p.prefix for p in PROTECTIONS.values())}
-        own = [n for n in SETTINGS if SETTINGS[n].kind != "flag" and n.rsplit("-", 1)[0] not in of_others]
+        own = [n for n in SETTINGS if SETTINGS[n].kind != "flag" and n.rsplit("-", 1)[0] not in of_others
+               and n not in of_modules and SETTINGS[n].kind != "long"]
         request.say(f"Protections ({config.char}set +name or -name): {', '.join(PROTECTIONS)}",
                     f"On or off ({config.char}set +name or -name): {', '.join(flags)}",
+                    f"Modules ({config.char}man <module> shows the settings): {', '.join(settings.MODULES)}",
                     f"With a value ({config.char}set name value): {', '.join(own)}",
                     f"For each of {', '.join(BAN_COMMANDS)}: <command>-reason, <command>-bantime, <command>-banmask",
                     f"Explained: {config.char}man <setting> ; what is set here: {config.char}show")

@@ -126,7 +126,7 @@ class _Asker:
         name = command["name"]
         if name == "hello":  # only until the bot has an owner
             return not (getattr(self.bot, "unbind_hello", False) or self.bot.sql.sqlite_isBossOwner(self.bot.botId))
-        if name in ("myset", "newpass"):
+        if name in ("myset", "newpass", "note", "alias"):
             return self.logged_in
         if name == "pass":
             return self.logged_in and not self.bot.sql.sqlite_get_user_password(self.user_id)
@@ -156,7 +156,7 @@ def help_lines(bot, channel, nick, host, question):
     plugin_names = {c.plugin_name for c in pm.commands.values()} if pm else set()
     question = question.strip().lower()
     word = question.removeprefix(char)
-    if word in settings.SETTINGS:
+    if word in settings.SETTINGS and (word in settings.PROTECTIONS or word not in commands):
         return man_lines(bot, channel, nick, host, word)
 
     groups = {name: [c for c in members if c in commands] for name, members in command_groups.items()}
@@ -250,7 +250,12 @@ def man_lines(bot, channel, nick, host, question):
         lines += wrap([f"explained by {char}man <setting>", "users with access are never punished",
                        "ops, voices and halfops are, unless +oprotect, +vprotect, +hoprotect"], f"{bold('Notes')}: ")
         return lines + ([f"{bold('Now on ' + on_channel)}: {now(word)}"] if on_channel else [])
-    if word in settings.SETTINGS:
+    if word in settings.MODULES and word not in every:  # works by itself, without a command
+        names = settings.MODULES[word]
+        return (wrap([f"{n}: {settings.SETTINGS[n].help}" for n in names], f"{bold(word)} - ")
+                + wrap([f"{n} = {now(n)}" if on_channel else n for n in names], f"{bold('Settings')}: ")
+                + [f"{bold('Usage')}: {char}set +{names[0]} ; {char}set <setting> <value>"])
+    if word in settings.SETTINGS and word not in every:
         setting = settings.SETTINGS[word]
         lines = wrap([setting.help], f"{bold(word)} - ")
         lines += wrap([with_char(settings.SYNTAX[setting.kind].format(word), ["set"]),
@@ -268,7 +273,7 @@ def man_lines(bot, channel, nick, host, question):
     if not asker.sees(command):
         return [f"You have no access to {char}{word}."]
     lines = [with_char(line, every) for line in describe(char + word, command["description"])]
-    own = [n for n in settings.SETTINGS if n.rsplit("-", 1)[0] == word]
+    own = settings.MODULES.get(word) or [n for n in settings.SETTINGS if n.rsplit("-", 1)[0] == word]
     if own:
         lines += wrap([f"{n} = {now(n)}" if on_channel else n for n in own], f"{bold('Settings')}: ")
     flags = (command["flags"] or "").strip()

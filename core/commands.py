@@ -1,5 +1,5 @@
 import time
-from core import channel_commands, output, user_commands, user_lists
+from core import channel_commands, module_commands, output, user_commands, user_lists
 from core.ban_expiration_manager import split_realname
 from core.channel_settings import forget as forget_settings, parse_time
 from core.help import help_lines, man_lines, reply
@@ -19,7 +19,7 @@ logger = get_logger("commands")
 def __getattr__(name):
     """The channel commands are functions of this module too, always in their latest version."""
     if name.startswith("cmd_"):
-        return getattr(user_commands if hasattr(user_commands, name) else channel_commands, name)
+        return getattr(next((m for m in (user_commands, module_commands) if hasattr(m, name)), channel_commands), name)
     raise AttributeError(name)
 
 

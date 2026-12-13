@@ -13,7 +13,7 @@ from functools import lru_cache
 from twisted.internet import reactor, threads
 
 from core import channel_actions as actions
-from core import automodes, user_lists
+from core import automodes, channel_modules, module_commands, user_lists
 from core import channel_settings as settings
 from core.channel_commands import Request, _build_mask, _place_ban
 from core.channel_settings import PROTECTIONS
@@ -115,6 +115,13 @@ def _on(bot, channel, flag):
     return settings.get(bot, channel, flag)
 
 
+def regex_matches(pattern, text):
+    try:
+        return bool(re.fullmatch(pattern, text, re.IGNORECASE))
+    except re.error:
+        return False
+
+
 # ───────────────────────────── punishing ─────────────────────────────
 
 class _Automatic(Request):
@@ -143,6 +150,12 @@ def _exempt(request, nick, ident, host):
            for sign, flag in (("@", "oprotect"), ("+", "vprotect"), ("%", "hoprotect"))):
         return True
     return bool(request.access_of(nick, ident, host)) or user_lists.exempt(bot, channel, nick, ident, host)
+
+
+def trusted_op(bot, channel, nick, ident, host):
+    """Access or exempt; +oprotect does not matter here."""
+    return bool(host) and (bool(_Automatic(bot, channel, "antitake").access_of(nick, ident, host))
+                           or bool(user_lists.exempt(bot, channel, nick, ident, host)))
 
 
 def just_punished(bot, channel, nick, host):
@@ -461,6 +474,12 @@ def before(bot, command, prefix, params):
             _before(bot, command, user, params)
         except Exception as e:
             logger.error(f"{command}: {e}", exc_info=True)
+    try:
+        channel_modules.before(bot, command, user, params)
+        if command == "PRIVMSG" and user:
+            module_commands.run_alias(bot, prefix, user, params)
+    except Exception as e:
+        logger.error(f"{command}: {e}", exc_info=True)
 
 
 def after(bot, command, prefix, params):
@@ -476,6 +495,7 @@ def after(bot, command, prefix, params):
                 if command == "JOIN":
                     _joined(bot, params[0], *user)
                     automodes.joined(bot, params[0], *user)
+                    channel_modules.joined(bot, params[0], *user)
                 else:
                     _renamed(bot, user[0], params[0], *user[1:])
     except Exception as e:

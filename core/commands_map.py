@@ -11,14 +11,15 @@ from core.environment_config import config
 command_groups = {
     'channel': ['k', 'warn', 'o', 'v', 'ho', 'op', 'deop', 'voice', 'devoice', 'hop', 'hdeop', 'mode', 't', 'i',
                 'cycle', 'channels', 'addchan', 'delchan'],
-    'bans': [*BAN_COMMANDS, 'ub', 'sb', 'banlist', 'ban', 'unban'],
+    'bans': [*BAN_COMMANDS, 'ub', 'sb', 'banlist', 'gag', 'ungag', 'ban', 'unban'],
     'settings': ['set', 'unset', 'show'],
     'protections': [*START_WORDS],
+    'automatic': ['limit', 'topic', 'r', 'greet', 'leave', 'anunt', 'clonescan', 'badchan', 'idle', 'private', 'voiceme'],
     'messages': ['say', 'act', 'msg', 'omsg', 'broadcast'],
     'users': ['userlist', 'info', 'add', 'delacc', 'del', 'addhost', 'delhost', 'chuser', 'suspend', 'unsuspend', 'us', 'auto', 'ignore',
               'exempt'],
     'account': ['hello', 'auth', 'deauth', 'pass', 'newpass', 'myset'],
-    'tools': ['user', 'dns', 'ping', 'asn', 'version'],
+    'tools': ['vote', 'note', 'alias', 'user', 'dns', 'ping', 'asn', 'version'],
     'system': ['status', 'uptime', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
             'listplugins', 'plugininfo', 'loadplugin', 'unloadplugin', 'reloadplugin'],
 }
@@ -349,8 +350,56 @@ for _number, _name in enumerate(START_WORDS, 90):
          f'Examples:\n  !{_name} add *word* : everything that contains it\n  !{_name} add word : only the word alone\n'
          f'  !{_name} add +good : an exception\n  !{_name} list\n  !{_name} del 3'
          + ('\n  !badword add *word*:3 : with its own method, see !man antibadword-banmethod' if _name == 'badword' else ''))
+_EXCEPT = 'Users with access and exempt users are always left alone. '
+_add(100, 'limit', 'NnmMA', 'Keep the limit of the channel a little above the number of users.\n'
+     'Usage: !limit <on|off|set <number>>\nExamples:\n  !limit on\n  !limit set 15 : 15 free places\n'
+     'Notes: The limit is checked once a minute, so a flood of clones finds only these free places.')
+_add(101, 'topic', 'NnmMAO', 'Store the topic that the bot brings back. Without a text: the topic of now.\n'
+     'Usage: !topic [set [text]|unset]\nExamples:\n  !topic set Welcome to our channel\n'
+     'Notes: !set +autotopic brings it back when it was changed, !set topicrefresh 12h sets it again now and then.')
+_add(102, 'r', 'NnmMAO', 'Set the stored topic now.\nUsage: !r')
+for _number, _name, _when in ((103, 'greet', 'joins'), (104, 'leave', 'parts')):
+    _add(_number, _name, 'NnmMA', f'Send a message to everybody who {_when}.\nUsage: !{_name} <on|off|set <message>|unset>\n'
+         f'Examples:\n  !{_name} set Hello %nick%, this is %chan%\n  !{_name} on\n'
+         'Notes:\n- ~ in the message starts a new line.\n- When many join or leave at once nobody gets it.')
+_add(105, 'anunt', 'NnmMA', 'Messages shown on the channel now and then, one at a time, while there is activity.\n'
+     'Usage: !anunt <on|off|add|list|del> [text|page|number]\nExamples:\n  !anunt add Read the rules: http://example.org\n'
+     '  !anunt on\n  !anunt del 2\nNotes: %chan% and %botnick% are filled in; ~ starts a new line.')
+_add(106, 'clonescan', 'NnmMA', 'Look for clones now and ban them, or change who is left alone.\n'
+     'Usage: !clonescan [on|off|add|del|list] [nick|mask|number]\nExamples:\n  !clonescan : now\n  !clonescan on : now and then\n'
+     '  !clonescan add *!*@school.example\nNotes: ' + _EXCEPT + 'Hidden hosts of Undernet are no clones.')
+_add(107, 'badchan', 'NnmM', 'Channels whose users may not stay here.\n'
+     'Usage: !badchan <on|off|add|regex|del|list> [channel|number] [global] [reason]\nExamples:\n  !badchan add #warez*\n'
+     '  !badchan add +#warez-help : an exception\n  !badchan regex #[a-z]+[0-9]{4}\n  !badchan del 2\n  !badchan on\n'
+     'Notes: ' + _EXCEPT + 'Others are asked to leave that channel, then banned. The server does not show secret channels. '
+     'global changes the lists of all channels.')
+_add(108, 'idle', 'NnmM', 'Take op, voice or halfop from idle users, or ban idle users.\n'
+     'Usage: !idle <+o|-o|+v|-v|+ho|-ho|+b|-b|add|del|list> [nick|mask|number]\nExamples:\n  !idle +v : take voice\n'
+     '  !idle +b : ban who has no mode\n  !idle add nick : an exception\n'
+     'Notes: Users with automatic modes (auto) keep them.')
+_add(109, 'private', 'NnmM', 'Only users with access, and those added here, may join the channel.\n'
+     'Usage: !private <on|off|add|del|list> [nick|mask|number]\nExamples:\n  !private add nick\n  !private on\n'
+     'Notes: Who is already on the channel stays.')
+_add(110, 'gag', 'NnmMAO', 'Let a user stay on the channel, but not write.\nUsage: !gag <nick> [time] [reason] | !gag list\n'
+     'Examples:\n  !gag badguy\n  !gag badguy 1h Insults\nNotes: The bot sets a ban without a kick. It is taken away while '
+     'the user is not on the channel. ' + _TIME)
+_add(111, 'ungag', 'NnmMAO', 'Let a gagged user write again.\nUsage: !ungag <nick|mask>')
+_add(112, 'voiceme', '-', 'Ask for voice on a channel that is moderated.\nUsage: !voiceme #channel\n'
+     'Notes: In private, /msg <bot> voiceme #channel. Only where +voiceme is set.')
+_add(113, 'vote', '-', 'Votes on the channel. Admins open them, with !vote on first.\n'
+     'Usage: !vote <number> [letter] | !vote list\nExamples:\n  !vote list\n  !vote 3 : the options and the result\n'
+     '  !vote 3 B : vote\nAdmins: !vote add Pizza or pasta? -option Pizza -option Pasta -time 2d\n  !vote end 3\n'
+     '  !vote time 3 25/12/26 20:00\n  !vote list 3 : who voted\n  !vote del 3\n'
+     'Notes: One vote for each user and host. -type 1 lets only users with access vote.')
+_add(114, 'note', '-', 'Notes for other users of the bot, or for yourself.\n'
+     'Usage: !note <send|inbox|read|del> [user|number|all] [text]\nExamples:\n  !note send john Call me\n  !note inbox\n'
+     '  !note read 2\n  !note del all\nNotes: The user is told when they join. Works in private too, which is better.')
+_add(115, 'alias', '-', 'Your own commands, made of commands of the bot.\n'
+     'Usage: !alias <add|del|list> [name] [command | command ...]\nExamples:\n  !alias add lamer b %1% 2d You are a lamer\n'
+     '  !lamer badguy\n  !alias del lamer\nNotes: %1% is the first word you write after it, %2% the second, %*% all. '
+     'They work only for you, with your own access.')
 for _command in command_definitions:
     if _command['name'] in command_groups['channel'] + command_groups['bans'] + command_groups['settings'] \
-            + command_groups['protections'] + command_groups['users'] \
-            and int(_command['id']) >= 40 and _command['name'] not in ('channels', 'addchan', 'delchan'):
+            + command_groups['protections'] + command_groups['users'] + command_groups['automatic'] + ['vote'] \
+            and int(_command['id']) >= 40 and _command['name'] not in ('channels', 'addchan', 'delchan', 'voiceme'):
         _command['description'] += '\n' + _CHANNEL.format(_command['name']).replace('Notes', 'Channel')
