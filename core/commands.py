@@ -1,6 +1,6 @@
 import functools
 import time
-from core import channel_commands, link_commands, links, module_commands, output, user_commands, user_lists
+from core import channel_commands, help_queue, link_commands, links, module_commands, output, user_commands, user_lists
 from core.ban_expiration_manager import split_realname
 from core.channel_settings import forget as forget_settings, parse_time
 from core.help import help_lines, man_lines, reply
@@ -20,7 +20,7 @@ logger = get_logger("commands")
 def __getattr__(name):
     """The channel commands are functions of this module too, always in their latest version."""
     if name.startswith("cmd_"):
-        places = (user_commands, module_commands, link_commands)
+        places = (user_commands, module_commands, link_commands, help_queue)
         return _unless_disabled(name, getattr(next((m for m in places if hasattr(m, name)), channel_commands), name))
     raise AttributeError(name)
 
@@ -1206,10 +1206,6 @@ def cmd_add(self, channel, feedback, nick, host, msg):
         self.send_message(feedback, "⚠️ Please specify at least one user.")
         return
 
-    result = self.check_command_access(channel, nick, host, '9', feedback)
-    if not result:
-        return
-
     userId = result["userId"]
     issuer_flag = self.sql.sqlite_get_max_flag(self.botId, userId, channel)
 
@@ -1257,7 +1253,7 @@ def cmd_add(self, channel, feedback, nick, host, msg):
 
         if all_flags:
             try:
-                target_flag = min(all_flags, key=lambda f: hierarchy.index(f))
+                target_flag = max(all_flags, key=lambda f: hierarchy.index(f))
                 existing_index = hierarchy.index(target_flag)
                 if existing_index >= issuer_index:
                     self.send_message(feedback,
@@ -1268,7 +1264,7 @@ def cmd_add(self, channel, feedback, nick, host, msg):
 
         access_id = self.sql.sqlite_get_access_id(flag)
 
-        if flag in ['n', 'N']:
+        if flag in ['m', 'n', 'N']:  # on all channels
             current_flag = self.sql.sqlite_get_max_flag(self.botId, target_userId)
             if current_flag:
                 self.sql.sqlite_add_global_access(self.botId, target_userId, access_id, nick)
@@ -1291,7 +1287,7 @@ def cmd_add(self, channel, feedback, nick, host, msg):
             for entry in granted:
                 nick_part = entry.split(" ")[0]
                 self.send_message(nick_part,
-                              f"🔐 You've been granted '{role.upper()}' access on {channel}.\n"
+                              f"🔐 You've been granted '{role.upper()}' access on {'all channels' if flag in 'mnN' else channel}.\n"
                               f"📌 Please set your password using: pass <your_password>\n"
                               f"🟢 Then log in with: auth <your_username> <your_password>, After that you will be automatically loged in every time.\n")
     if updated:
@@ -1323,12 +1319,12 @@ def cmd_userlist(self, channel, feedback, nick, host, msg):
 
     if show_global:
         if not is_global_admin:
-            self.send_message(feedback, "❌ Only users with global access can view global access list.")
+            self.send_message(feedback, "❌ Only the bot's owners can view the global access list.")
             return
         users = self.sql.sqlite_list_all_global_access(botId)
         label = "🌍 Global Access List"
     else:
-        if target_channel != channel and not is_global_admin:
+        if target_channel != channel and not self.check_access(target_channel, userId, "NnmMAO"):
             self.send_message(feedback, f"❌ You are not allowed to view access for {target_channel}.")
             return
 
@@ -1409,7 +1405,7 @@ def cmd_delacc(self, channel, feedback, nick, host, msg):
             skipped.append(tnick)
             continue
 
-        if target_flag in ['n', 'N']:
+        if target_flag in ['m', 'n', 'N']:
             self.sql.sqlite_delete_global_access(self.botId, target_userId)
         else:
             self.sql.sqlite_delete_channel_access(self.botId, target_userId, channel)
@@ -1481,7 +1477,7 @@ def cmd_info(self, channel, feedback, nick, host, msg):
         return
     arg = msg.strip()
 
-    result = self.check_command_access(channel, nick, host, '24', feedback)
+    result = self.check_command_access(channel, nick, host, '25', feedback)
     if not result:
         return
 
@@ -2509,7 +2505,7 @@ def cmd_listplugins(self, channel, feedback, nick, host, msg):
 
     Usage: .listplugins
     """
-    result = self.check_command_access(channel, nick, host, '10', feedback)
+    result = self.check_command_access(channel, nick, host, '43', feedback)
     if not result:
         return
 
@@ -2683,7 +2679,7 @@ def cmd_plugininfo(self, channel, feedback, nick, host, msg):
 
     Usage: .plugininfo <plugin_name>
     """
-    result = self.check_command_access(channel, nick, host, '10', feedback)
+    result = self.check_command_access(channel, nick, host, '47', feedback)
     if not result:
         return
 

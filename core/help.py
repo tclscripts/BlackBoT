@@ -84,6 +84,14 @@ def syntax_of(bot, name):
     return with_char(usage(name, next(c["description"] for c in bot.commands if c["name"] == name)), names)
 
 
+# commands that do something only while the setting is on -> who sees them also before, to turn it on
+_NEEDS = {"next": ("next", "NnmM"), "helped": ("next", "NnmM"), "skip": ("next", "NnmM"), "noidle": ("next", "NnmM"),
+          "vote": ("vote", "NnmMA"), "voiceme": ("voiceme", "NnmMA"), "check": ("securemode", "NnmM")}
+# with the word "global" only for these levels; the other commands that know it are for owners
+_GLOBAL = {"exempt": "Nnm", "disable": "Nnm", "enable": "Nnm", "badchan": "Nnm"}
+_LEVELS = {"voice": "V", "op": "O", "admin": "A", "manager": "M", "master": "m", "owner": "n"}
+
+
 class _Asker:
     """Who asks for help, and what they may use."""
 
@@ -120,7 +128,32 @@ class _Asker:
 
     def may_use(self, flags):
         flags = (flags or "").strip()
-        return flags in ("", "-") or bool(set(flags) & (self.globally | self.locally))
+        return flags in ("", "-") or self.logged_in and self.has(flags)
+
+    def has(self, flags):
+        return bool(set(flags) & (self.globally | self.locally))
+
+    def is_off(self, name):
+        from core import links  # it needs this file itself
+        return links.is_off(self.bot, self.channel, name, self.user_id)
+
+    def can_use_now(self, command):
+        """For the menu: without what is turned off on the channel."""
+        name = command["name"]
+        setting, flags = _NEEDS.get(name, ("", ""))
+        if setting and self.channel and not settings.get(self.bot, self.channel, setting) and not self.may_use(flags):
+            return False
+        return self.sees(command) and not self.is_off(name)
+
+    def fit(self, name, text):
+        """The syntax without the options that are for higher levels."""
+        if not self.has(_GLOBAL.get(name, "Nn")):
+            text = re.sub(r" ?\[global\]", "", text)
+        if name == "add":
+            ranks = "VOAMmnN"
+            own = max((ranks.index(f) for f in self.globally | self.locally if f in ranks), default=0)
+            text = re.sub(r"<voice\|[^>]*>", f"<{'|'.join(n for n, f in _LEVELS.items() if ranks.index(f) < own)}>", text)
+        return text
 
     def sees(self, command):
         name = command["name"]
@@ -131,7 +164,7 @@ class _Asker:
         if name == "pass":
             return self.logged_in and not self.bot.sql.sqlite_get_user_password(self.user_id)
         if name == "uptime":
-            return bool(self.globally & set("Nnm"))
+            return self.logged_in and bool(self.globally & set("Nnm"))
         return self.may_use(command["flags"])
 
 
@@ -139,7 +172,7 @@ def _plugin_commands(pm, asker, plugin=None):
     """Commands of the plugins, each with its other names: "!horoscope (!horo, !hs)"."""
     names = {}
     for name, command in (pm.commands or {}).items():
-        if asker.may_use(command.flags) and plugin in (None, command.plugin_name):
+        if asker.may_use(command.flags) and plugin in (None, command.plugin_name) and not asker.is_off(name):
             names.setdefault((command.plugin_name, getattr(command.function, "__name__", name)), []).append(name)
     out = []
     for same in names.values():
@@ -152,11 +185,12 @@ def _plugin_commands(pm, asker, plugin=None):
 def help_lines(bot, channel, nick, host, question):
     asker = _Asker(bot, channel, nick, host)
     char, pm = config.char, getattr(bot, "plugin_manager", None)
-    commands = {c["name"]: c for c in bot.commands or [] if asker.sees(c)}
+    allowed = {c["name"]: c for c in bot.commands or [] if asker.sees(c)}
+    commands = {name: c for name, c in allowed.items() if asker.can_use_now(c)}
     plugin_names = {c.plugin_name for c in pm.commands.values()} if pm else set()
     question = question.strip().lower()
     word = question.removeprefix(char)
-    if word in settings.SETTINGS and (word in settings.PROTECTIONS or word not in commands):
+    if word in settings.SETTINGS and (word in settings.PROTECTIONS or word not in allowed):
         return man_lines(bot, channel, nick, host, word)
 
     groups = {name: [c for c in members if c in commands] for name, members in command_groups.items()}
@@ -175,7 +209,7 @@ def help_lines(bot, channel, nick, host, question):
     if word in groups:
         alike = {}  # commands with the same syntax are shown together
         for name in groups[word]:
-            text = with_char(usage(name, commands[name]["description"]), commands)
+            text = asker.fit(name, with_char(usage(name, commands[name]["description"]), commands))
             alike.setdefault(text.removeprefix(char + name).strip(), []).append(bold(char + name))
         shown = [f"{', '.join(names)} {syntax}".strip() for syntax, names in alike.items()]
         lines = wrap(shown, "Account (in private, not on a channel): " if word == "account" else f"{word.capitalize()}: ")
@@ -201,10 +235,12 @@ def help_lines(bot, channel, nick, host, question):
         if not asker.may_use(command.flags):
             return [f"You have no access to {char}{word}."]
         return pm.command_help_lines(command, asker.may_use)
-    if word in commands:
-        short = commands[word]["description"].split("\n")[0]
+    if word in allowed:
+        short = allowed[word]["description"].split("\n")[0]
+        if asker.is_off(word):
+            return [f"{bold(char + word)} is turned off on {asker.channel}."]
         return [f"{bold(char + word)} - {short}",
-                f"{bold('Usage')}: {with_char(usage(word, commands[word]['description']), commands)} ; "
+                f"{bold('Usage')}: {asker.fit(word, with_char(usage(word, allowed[word]['description']), allowed))} ; "
                 f"the manual: {bold(char + 'man ' + word)}"]
     if any(c["name"] == word for c in bot.commands or []):
         return [f"You have no access to {char}{word}."]

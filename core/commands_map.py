@@ -15,7 +15,8 @@ command_groups = {
     'settings': ['set', 'unset', 'show'],
     'protections': [*START_WORDS],
     'automatic': ['limit', 'topic', 'r', 'greet', 'leave', 'anunt', 'clonescan', 'badchan', 'idle', 'private', 'voiceme', 'securemode'],
-    'messages': ['say', 'act', 'msg', 'omsg', 'broadcast'],
+    'queue': ['next', 'helped', 'skip', 'noidle'],
+    'messages': ['say', 'act', 'msg', 'omsg', 'broadcast', 'bt'],
     'users': ['userlist', 'info', 'add', 'delacc', 'del', 'addhost', 'delhost', 'chuser', 'suspend', 'unsuspend', 'us', 'auto', 'ignore',
               'exempt'],
     'account': ['hello', 'auth', 'deauth', 'pass', 'newpass', 'myset'],
@@ -32,15 +33,15 @@ command_definitions = [
 
     {'name': 'addchan',
      'description': 'Join and register a channel in the database.\nUsage: !addchan #channel\nNotes: Persists in DB and bot will rejoin on next start.',
-     'flags': 'Nn', 'id': '2'},
+     'flags': 'Nnm', 'id': '2'},
 
     {'name': 'delchan',
      'description': 'Part and unregister a channel from the database.\nUsage: !delchan #channel\nNotes: Removes from DB; bot will no longer auto-join.',
-     'flags': 'Nn', 'id': '3'},
+     'flags': 'Nnm', 'id': '3'},
 
     {'name': 'say',
      'description': 'Send a message to a channel.\nUsage: !say [#channel] <text>\nNotes: Respects flood limits and message splitting.',
-     'flags': 'NnMA', 'id': '4'},
+     'flags': 'NnmMA', 'id': '4'},
 
     {'name': 'jump',
      'description': 'Switch to the next server from settings.\nUsage: !jump\nNotes: Disconnects and reconnects to the next entry.',
@@ -64,15 +65,15 @@ command_definitions = [
 
     {'name': 'cycle',
      'description': 'Leave and immediately rejoin the current channel.\nUsage: !cycle [#channel]\nNotes: Useful for regaining ops when channel has +i/+k changes.',
-     'flags': 'Nn', 'id': '9'},
+     'flags': 'Nnm', 'id': '9'},
 
     {'name': 'uptime',
      'description': 'Show how long the bot process has been running.\nUsage: !uptime',
-     'flags': 'Nn', 'id': '10'},
+     'flags': 'Nnm', 'id': '10'},
 
     {'name': 'channels',
      'description': 'List registered channels and their status.\nUsage: !channels\nOutput: #chan:ok | #chan:suspended | #chan:no-op | #chan:offline',
-     'flags': 'Nn', 'id': '11'},
+     'flags': 'Nnm', 'id': '11'},
 
     {'name': 'pass',
      'description': 'Set your account password (PM only).\nUsage: pass <password>\nNotes: First-time set only. Use newpass to change later.',
@@ -111,7 +112,7 @@ command_definitions = [
      'flags': '-', 'id': '20'},
 
     {'name': 'add',
-     'description': 'Give access on the channel to users who are on it.\nUsage: !add <voice|op|admin|manager|master|owner> <nick> [nick] ...\nExamples:\n  !add op nick\nNotes: A level below your own. owner is for all channels, the others for this one.',
+     'description': 'Give access on the channel to users who are on it.\nUsage: !add <voice|op|admin|manager|master|owner> <nick> [nick] ...\nExamples:\n  !add op nick\nNotes: A level below your own. owner and master are for all channels, the others for this one. A master has every command of the channels, but not those of the owners, such as die, restart or rehash.',
      'flags': 'NnmMA', 'id': '21'},
 
     {'name': 'userlist',
@@ -119,7 +120,7 @@ command_definitions = [
      'flags': 'NnmMAO', 'id': '22'},
 
     {'name': 'delacc',
-     'description': 'Take the access on the channel from users who are on it.\nUsage: !delacc <nick> [nick] ...',
+     'description': 'Take the access on the channel from users who are on it.\nUsage: !delacc <nick> [nick] ...\nNotes: From an owner or master it takes the access on all channels.',
      'flags': 'NnmMA', 'id': '23'},
 
     {'name': 'del',
@@ -128,7 +129,7 @@ command_definitions = [
 
     {'name': 'info',
      'description': 'Show info about a user or channel.\nUsage: !info <nick|#channel>\nNotes: Can include last seen data, modes, or registration state.',
-     'flags': 'NnmMAOV', 'id': '25'},
+     'flags': 'NnmMA', 'id': '25'},
 
     {'name': 'update',
      'description': 'Check for a new release or start the updater.\nUsage: !update check | !update start\nNotes: check = compare local vs remote version; start = download+merge and restart.',
@@ -151,7 +152,7 @@ command_definitions = [
 
     {'name': 'status',
      'description': 'Show internal runtime info.\nUsage: !status\nOutput includes: uptime, CPU%, RSS memory, threads, Python and OS info.',
-     'flags': 'Nn', 'id': '30'},
+     'flags': 'Nnm', 'id': '30'},
     {'name': 'help',
      'description': 'Show the commands you can use, by topic.\n'
                     'Usage: !help [topic|command]\n'
@@ -282,7 +283,7 @@ _CHANNEL = 'Notes: In private, or for another channel, write the channel first: 
 _UNBAN = ('Remove bans by nick, mask or ID. Wildcards work too.\nUsage: !{0} <nick|mask|ID> [global]\n'
           'Examples:\n  !{0} badguy : every ban that covers this user\n  !{0} *!*@bad.example\n  !{0} 40 : the ban with this ID\n'
           'Notes:\n- Bans set on the channel by somebody else are removed too when the mask matches.\n'
-          '- Global bans are removed only by owners and masters.')
+          '- Global bans are removed only by owners.')
 
 _add(40, 'unban', 'NnmMAO', _UNBAN.format('unban'))
 _add(50, 'ub', 'NnmMAO', _UNBAN.format('ub'))
@@ -302,7 +303,7 @@ _add(58, 'mode', 'NnmMAO', 'Change the modes of the channel.\nUsage: !mode <+mod
 _add(59, 't', 'NnmMAO', 'Set the topic.\nUsage: !t <text>\nNotes: With +showhandle the topic says who set it.')
 _add(60, 'i', 'NnmMAOV', 'Invite a user to the channel.\nUsage: !i <nick>')
 _add(61, 'act', 'NnmMA', 'Send an action (/me) to the channel.\nUsage: !act <text>')
-_add(62, 'msg', 'Nn', 'Send a private message to a user.\nUsage: !msg <nick> <text>')
+_add(62, 'msg', 'Nnm', 'Send a private message to a user.\nUsage: !msg <nick> <text>')
 _add(63, 'omsg', 'NnmMAO', 'Send a notice to the ops of a channel, or of all channels where you have access.\n'
      'Usage: !omsg [all] <text>')
 _add(64, 'broadcast', 'Nn', 'Send a message to all channels.\nUsage: !broadcast <text>')
@@ -321,7 +322,7 @@ for _number, (_name, _ban) in enumerate(BAN_COMMANDS.items(), 70):
          + f"Normally: for {_ban.time if _ban.time != '0' else 'ever'}, mask type {_ban.mask}, reason \"{_ban.reason}\"\n"
          'Notes:\n- The time looks like 30m, 12h, 7d; 0 is permanent.\n'
          '- Users who have access on the bot are not banned, nor masks that cover them or most of the channel.\n'
-         '- With global the ban works on all channels; only for owners and masters.')
+         '- With global the ban works on all channels; only for owners.')
 _TIME = 'A time looks like 30m, 12h or 7d; 0 is until you remove it.'
 _add(83, 'addhost', 'NnmMA', 'Add a host to a user. Who comes from it is logged in without a password.\n'
      'Usage: !addhost <user> <mask|nick>\nExamples:\n  !addhost john *!john@host.isp.net\n  !addhost john nick\n'
@@ -343,7 +344,7 @@ _add(88, 'ignore', 'NnmM', 'Do not listen to the commands of somebody, on any ch
      '  !ignore add *!*@host 1d Flood\n  !ignore del 12\nNotes: Normally for 6 hours. Protections still watch them. ' + _TIME)
 _add(89, 'exempt', 'NnmM', 'Users that are never banned by the stored bans, the ban commands or the protections.\n'
      'Usage: !exempt <add|del|list> [mask|nick|ID] [time] [global] [reason]\nExamples:\n  !exempt add nick\n'
-     '  !exempt add *!*@host 7d Guest\n  !exempt del 3\nNotes: global is for the bot\'s owners. ' + _TIME)
+     '  !exempt add *!*@host 7d Guest\n  !exempt del 3\nNotes: global is for the bot\'s owners and masters. ' + _TIME)
 for _number, _name in enumerate(START_WORDS, 90):
     _flag = next(f for f, p in PROTECTIONS.items() if p.words == _name)
     _add(_number, _name, 'NnmM', f'The word list of the protection {_flag}.\n'
@@ -419,8 +420,20 @@ _add(120, 'securemode', 'NnmM', 'Against floods of bots on Undernet, and who is 
      'them for a code in private, then gives voice. Users with access, exempt users and those with ident get it at once.')
 _add(121, 'check', '-', 'Answer the code that the bot sent you, to be able to write on a channel.\n'
      'Usage: !check #channel <code>\nNotes: In private: /msg <bot> check #channel <code>')
+_add(122, 'next', 'NnmMAOV', 'Help channels: call the first one who waits in line and give them voice.\n'
+     'Usage: !next [list]\nExamples:\n  !next\n  !next list : who waits, and for how long\n'
+     'Notes: !set +next turns the queue on; the channel should have the mode +m. Who joins is told their place in line. '
+     'Voice given by hand also counts.')
+_add(123, 'helped', 'NnmMAOV', 'Help channels: the user was helped, take their voice.\nUsage: !helped <nick>')
+_add(124, 'skip', 'NnmMAOV', 'Help channels: move a user to the end of the line.\nUsage: !skip <nick>')
+_add(125, 'noidle', 'NnmMAO', 'Help channels: ban for a short time who stays there without waiting for help.\n'
+     'Usage: !noidle <nick>\nNotes: Normally for 1 minute: !set next-bantime 5m')
+_add(126, 'bt', 'Nn', 'Autobroadcast: messages shown on all channels now and then, one at a time.\n'
+     'Usage: !bt <on|off|add|list|del|time> [text|number|time]\nExamples:\n  !bt add Visit our site: http://example.org\n'
+     '  !bt on\n  !bt time 3h\n  !bt del 2\nNotes: Not shown on quiet channels, nor on those with !set +silent. '
+     '%chan% and %botnick% are filled in; ~ starts a new line.')
 for _command in command_definitions:
     if _command['name'] in command_groups['channel'] + command_groups['bans'] + command_groups['settings'] \
-            + command_groups['protections'] + command_groups['users'] + command_groups['automatic'] + ['vote', 'enable', 'disable'] \
+            + command_groups['protections'] + command_groups['users'] + command_groups['automatic'] + command_groups['queue'] + ['vote', 'enable', 'disable'] \
             and int(_command['id']) >= 40 and _command['name'] not in ('channels', 'addchan', 'delchan', 'voiceme'):
         _command['description'] += '\n' + _CHANNEL.format(_command['name']).replace('Notes', 'Channel')

@@ -14,7 +14,7 @@ from core.help import reply
 # given on the backchan, these work on the main channel
 _TO_MAIN = {*BAN_COMMANDS, "ub", "sb", "banlist", "k", "warn", "gag", "ungag"}
 # bans that belong only to the channel where they were set
-NOT_LINKED = {"idle", "private"}
+NOT_LINKED = {"idle", "private", "next"}
 # nobody can lock themselves out with disable
 ALWAYS = {"enable", "disable", "help", "man", "auth", "deauth", "pass", "newpass", "hello", "myset", "rehash", "restart",
           "die", "update", "check"}
@@ -81,19 +81,24 @@ def disabled(bot, channel):
     return [(word_id, *word.split(" ")) for word_id, word in settings.words(bot, channel, "disabled")]
 
 
-def refused(bot, channel, feedback, nick, host, name):
-    """True when the command is turned off on the channel for this user. A higher level is not affected."""
-    channel = target(bot, channel, name) or ""
-    if name in ALWAYS or not channel.startswith("#"):
+def is_off(bot, channel, name, user_id):
+    """Is the command turned off on the channel for this user? A higher level is not affected."""
+    if name in ALWAYS or not (channel or "").startswith("#"):
         return False
     rules = [r for r in disabled(bot, channel) if r[1] in (name, "all")]
-    if not rules:
+    level = user_lists.rank(bot, user_id, channel) if rules and user_id else -1
+    return any(level <= user_lists.RANKS.index(by) and who in ("*", str(user_id)) for _, _, who, by in rules)
+
+
+def refused(bot, channel, feedback, nick, host, name):
+    """The same for who gives the command; users with access are told."""
+    channel = target(bot, channel, name) or ""
+    if name in ALWAYS or not channel.startswith("#") or not disabled(bot, channel):
         return False
     lhost = bot.get_hostname(nick, host, 0)
     user = bot.sql.sqlite_handle(bot.botId, nick, lhost)
     user_id = user[0] if user else bot.get_logged_in_user_by_host(lhost)
-    level = user_lists.rank(bot, user_id, channel) if user_id else -1
-    if not any(level <= user_lists.RANKS.index(by) and who in ("*", str(user_id)) for _, _, who, by in rules):
+    if not is_off(bot, channel, name, user_id):
         return False
     if user_id:
         reply(bot, feedback, nick, [f"{config.char}{name} is turned off on {channel}."])

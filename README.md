@@ -247,7 +247,7 @@ Every user with access can choose how to receive the bot's answers. The choice a
 |---|---|---|
 | `N` | Boss owner | All channels |
 | `n` | Owner | All channels |
-| `m` | Master | One channel |
+| `m` | Master | All channels |
 | `M` | Manager | One channel |
 | `A` | Admin | One channel |
 | `O` | Op | One channel |
@@ -255,7 +255,11 @@ Every user with access can choose how to receive the bot's answers. The choice a
 | `P` | Protected from kicks, bans and protections | – |
 | `B` | Bot, also protected | – |
 
-Each level includes the commands of the levels below it, with a few exceptions shown by `!man <command>`. Users with access cannot be kicked or banned by the moderation commands or by the protections.
+`!help` shows each user only what they can use: the commands of their level, without those turned off on the channel. Each level includes the commands of the levels below it, with a few exceptions shown by `!man <command>`.
+
+A master has every command of the channels, on all of them, and can add or remove channels. The commands that concern the bot itself stay with the owners: `!restart`, `!die`, `!jump`, `!rehash`, `!broadcast`, `!bt`, `!cp`, `!link`, plugins and global bans.
+
+Users with access cannot be kicked or banned by the moderation commands or by the protections.
 
 ## Command reference
 
@@ -344,6 +348,18 @@ What each one does is described in [Automatic modules](#automatic-modules).
 | `!private <on\|off\|add\|del\|list> [nick\|mask\|number]` | Let in only known users | Manager |
 | `/msg MyBot voiceme #channel` | Ask for voice, where `+voiceme` is set | Everybody |
 
+### Help channels – from voice level
+
+These work after `!set +next`; see [Help queue](#help-queue).
+
+| Command | Action | Access |
+|---|---|---|
+| `!next` | Call the first user in line and give them voice | Voice |
+| `!next list` | Show who waits, and for how long | Voice |
+| `!helped <nick>` | The user was helped: take their voice | Voice |
+| `!skip <nick>` | Move a user to the end of the line | Voice |
+| `!noidle <nick>` | Ban for a short time a user who stays without needing help | Operator |
+
 ### Several channels – managers and owners
 
 | Command | Action | Access |
@@ -361,8 +377,9 @@ They are described in [Several channels](#several-channels).
 | `!say <text>` | Speak on the channel | Admin |
 | `!act <text>` | Send an action (`/me`) | Admin |
 | `!omsg [all] <text>` | Notice to the channel's ops | Op |
-| `!msg <nick> <text>` | Private message to a user | Owner |
+| `!msg <nick> <text>` | Private message to a user | Master |
 | `!broadcast <text>` | Message to all channels | Owner |
+| `!bt <on\|off\|add\|list\|del\|time> [text\|number\|time]` | Autobroadcast: messages shown on all channels now and then | Owner |
 
 ### Users – admin and above
 
@@ -372,7 +389,7 @@ They are described in [Several channels](#several-channels).
 | `!delacc <nick> ...` | Take their access on the channel |
 | `!del <user>` | Delete a user |
 | `!userlist [global]` | List the users with access (op and above) |
-| `!info <nick\|#channel>` | Show a user or a channel (voice and above) |
+| `!info <nick\|#channel>` | Show a user, with their hosts, or a channel |
 | `!addhost <user> <mask\|nick>` | Add a host; whoever comes from it is logged in without a password |
 | `!delhost <user> [mask\|number]` | Remove a host, or list them |
 | `!chuser <user> <new name>` | Rename a user (manager and above) |
@@ -430,10 +447,10 @@ With `-type 1` only users with access may vote. `!set +votegreet` tells users wh
 
 | Command | Action |
 |---|---|
-| `!addchan`, `!delchan`, `!channels`, `!cycle` | Manage the bot's channels |
+| `!addchan`, `!delchan`, `!channels`, `!cycle` | Manage the bot's channels (masters too) |
 | `!rehash` | Load changed code and settings without leaving IRC |
 | `!restart`, `!die`, `!jump` | Restart, stop, or change the server |
-| `!status`, `!uptime` | Resource usage and uptime |
+| `!status`, `!uptime` | Resource usage and uptime (masters too) |
 | `!update check`, `!update start` | Check for a new version, or install it |
 | `!listplugins`, `!plugininfo`, `!loadplugin`, `!unloadplugin`, `!reloadplugin` | Manage plugins |
 | `!chat`, `!botlink` | DCC chat and links between bots |
@@ -522,6 +539,8 @@ These work by themselves once they are turned on for a channel. `!man <module>` 
 | Clone scan | `!clonescan on` | Every 45 minutes, bans hosts with 3 or more users (`clonescan-maxclone`) |
 | Bad channels | `!badchan add #channel`, `!badchan on` | Asks users who are also on a listed channel to leave it, and bans them after 30 seconds if they stay |
 | Idle | `!idle +v`, `+o`, `+ho`, `+b` | Takes voice, op or halfop from idle users, or bans idle users who have none |
+| Help queue | `!set +next` | On help channels, users wait in line until a helper calls them with `!next` |
+| Quote of the day | `!set +quoteofday` | Shows a quote added on the channel, once a day (`quoteofday-showtime`), only while there is activity |
 | Help from X | `!set +xtools` | Asks Undernet's X for op, for an unban, or for an invite when the bot cannot join |
 | Secure mode | `!securemode on`, then `!mode +Dm` | During a flood of bots, asks everybody who joins for a code before they may write |
 | Private | `!private on` | Bans everybody who joins without access or an exception |
@@ -569,9 +588,39 @@ Change a value with `!set <setting> <value>` and go back to the normal one with 
 | | `+onlyonmode` | Only while the channel is moderated (`+m`) | Off |
 | | `voiceme-showtime` | Time between two messages that explain it | `25m` |
 | Voice for activity | `voiceonmsg-linenum`, `voiceonmsg-idletime` | Lines needed; time without a line before the voice is taken | `7`, `35m` |
+| Help queue | `next-bantime`, `next-banmask` | Duration and mask type of the bans of `!noidle` | `1m`, `2` |
+| Quote of the day | `quoteofday-showtime` | Time between two quotes | `1d` |
+| All channels | `+silent` | Keep the messages of `!bt` away from this channel | Off |
 | Secure mode | `+strictsecured` | Ask for the code at each join, instead of once a day | Off |
 
-The ban reasons are `clonescan-reason`, `badchan-reason`, `idleban-reason`, `gag-reason` and `private-reason`.
+The ban reasons are `clonescan-reason`, `badchan-reason`, `idleban-reason`, `gag-reason`, `private-reason` and `next-reason`.
+
+### Help queue
+
+For channels where users come with questions. Set the channel to moderated, then turn the queue on:
+
+```
+!mode +m
+!set +next
+```
+
+1. Everybody who joins is told their place in line. The ops are told that somebody needs help.
+2. A helper gives `!next`: the first user in line gets voice and is asked for the question.
+3. When the question is answered, the helper gives `!helped <nick>`: the voice is taken and the user is thanked.
+
+Users with access get voice when they join. Voice given by hand counts like `!next`. The bot needs op, or `+xonly` with access at X.
+
+### Messages on all channels
+
+`!bt` (autobroadcast) shows the bot owner's messages on all channels, one at a time:
+
+```
+!bt add Visit our site: http://example.org
+!bt time 3h
+!bt on
+```
+
+Channels without recent activity are left out, and so are those with `!set +silent`. The normal time between two messages is 55 minutes.
 
 ## Several channels
 

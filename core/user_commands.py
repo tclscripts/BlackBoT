@@ -316,7 +316,7 @@ def cmd_exempt(request):
         if not found:
             return request.say(f"{args[1][:80]} is not on the list.")
         if not found[2] and not request.is_global():
-            return request.say("Only the bot's owners change what counts on all channels.")
+            return request.say("Only the bot's owners and masters change what counts on all channels.")
         bot.sql.sqlite_remove_exempt(bot.botId, found[0])
         return request.say(f"✅ {found[1]} is no longer exempt.")
     mask = _mask_of(request, args[1])
@@ -324,7 +324,7 @@ def cmd_exempt(request):
         return None
     seconds, everywhere, reason = _time_and_reason(args[2:], "exempt")
     if everywhere and not request.is_global():
-        return request.say("Only the bot's owners change what counts on all channels.")
+        return request.say("Only the bot's owners and masters change what counts on all channels.")
     channel = None if everywhere else request.channel
     if any(r[1].lower() == mask.lower() and r[2] == channel for r in rows):
         return request.say(f"{mask} is already exempt.")

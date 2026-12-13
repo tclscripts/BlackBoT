@@ -866,6 +866,22 @@ class SQL:
                                 (botId, userId, name, commands))
         self._aliases = None
 
+    def sqlite_bot_value(self, botId, name):
+        """Something the bot remembers for itself, as text; None when there is nothing."""
+        found = self.sqlite_select("SELECT value FROM BOTVALUES WHERE botId = ? AND name = ?", (botId, name))
+        return found[0][0] if found else None
+
+    def sqlite_set_bot_value(self, botId, name, value):
+        self.sqlite3_insert("INSERT OR REPLACE INTO BOTVALUES (botId, name, value) VALUES (?, ?, ?)", (botId, name, value))
+
+    def sqlite_channel_quote(self, channel, but):
+        """(id, quote, author) of any quote added on the channel; the one with the id `but` only when there is no other."""
+        if not self.sqlite_select("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'QUOTES'"):
+            return None
+        found = self.sqlite_select("SELECT id, quote, author FROM QUOTES WHERE channel = ? COLLATE NOCASE "
+                                   "ORDER BY id = ?, RANDOM() LIMIT 1", (channel, but))
+        return found[0] if found else None
+
     def sqlite_validchan(self, channel):
         query = "SELECT id FROM CHANNELS WHERE channelName = ? COLLATE NOCASE"
         check = self.sqlite_select(query, (channel,))
@@ -1606,10 +1622,19 @@ class SQL:
         self.sqlite3_execute(f"""CREATE TABLE IF NOT EXISTS ALIASES (
             id INTEGER PRIMARY KEY AUTOINCREMENT, botId INTEGER NOT NULL, userId INTEGER NOT NULL, name TEXT NOT NULL,
             commands TEXT NOT NULL, {of_user})""")
+        self.sqlite3_execute("CREATE TABLE IF NOT EXISTS BOTVALUES (botId INTEGER NOT NULL, name TEXT NOT NULL, value TEXT, "
+                             "PRIMARY KEY (botId, name))")
         if "addedBy" not in [column[1] for column in self.sqlite_select("PRAGMA table_info(IGNORES)") or ()]:
             self.sqlite3_execute("ALTER TABLE IGNORES ADD COLUMN addedBy TEXT")
         self.sqlite3_execute(bans_local)
         self.sqlite3_execute(bans_global)
+        # a master has access on all channels; those of one channel, from older versions, become managers there
+        old = self.sqlite_select("SELECT COUNT(*) FROM CHANNELACCESS WHERE accessId IN (SELECT accessId FROM VALIDACCESS "
+                                 "WHERE accessFlag = 'm')")
+        if old and old[0][0]:
+            self.sqlite3_update("UPDATE CHANNELACCESS SET accessId = (SELECT accessId FROM VALIDACCESS WHERE accessFlag = 'M') "
+                                "WHERE accessId IN (SELECT accessId FROM VALIDACCESS WHERE accessFlag = 'm')", ())
+            logger.info(f"{old[0][0]} masters of one channel are managers there now; a master has access on all channels")
 
         indexes = [
             "CREATE INDEX IF NOT EXISTS idx_users_bot ON USERS(botId)",

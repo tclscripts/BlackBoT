@@ -13,7 +13,7 @@ from twisted.internet import reactor
 
 from core import channel_actions as actions
 from core import channel_settings as settings
-from core import links, protections, undernet_tools
+from core import help_queue, links, protections, undernet_tools
 from core.ban_expiration_manager import mask_to_regex, user_forms
 from core.channel_commands import _build_mask, _place_ban
 from core.environment_config import config
@@ -127,8 +127,13 @@ def _tick(bot_id):
     for channel in list(bot.channels):
         try:
             undernet_tools.tick(bot, channel)
+            help_queue.quote(bot, channel)
         except Exception as e:
-            logger.error(f"undernet on {channel}: {e}", exc_info=True)
+            logger.error(f"undernet or quoteofday on {channel}: {e}", exc_info=True)
+    try:
+        help_queue.tick(bot)
+    except Exception as e:
+        logger.error(f"autobroadcast: {e}", exc_info=True)
     now = time.monotonic()
     for table, age in ((state.asked, 120), (state.warned, 900), (state.told, 600)):
         for key in [k for k, when in table.items() if now - when > age]:
@@ -471,6 +476,7 @@ def joined(bot, channel, nick, ident, host):
         if _ban(bot, channel, "private", nick, ident, host, 1, settings.seconds(bot, channel, "private-bantime"),
                 settings.get(bot, channel, "private-reason")):
             return
+    help_queue.joined(bot, channel, nick, ident, host)
     gag = gagged(bot, channel, nick, ident, host)
     if gag and bot._has_channel_op(channel):
         bot.sendLine(f"MODE {channel} +b {gag[2]}")
@@ -539,6 +545,8 @@ def _modes(state, bot, channel, user, params):
     for sign, letter, value in changes:
         if letter == "l":
             state.limits[channel.lower()] = int(value) if sign == "+" and value.isdigit() else None
+        elif sign == "+" and letter in "vo" and value:
+            help_queue.mode_given(bot, channel, letter, value)
     if not user or user[0].lower() == bot.nickname.lower():
         return
     nick, ident, host = user
@@ -581,6 +589,7 @@ def before(bot, command, user, params):
         _modes(state, bot, params[0], user, params)
     elif command == "NICK" and user and params:
         _renamed(state, user[0].lower(), params[0].lower())
+        help_queue.renamed(bot, user[0].lower(), params[0].lower())
     elif command in ("324", "RPL_CHANNELMODEIS") and len(params) > 2:
         _modes(state, bot, params[1], None, params[1:])
     elif command in ("317", "RPL_WHOISIDLE") and len(params) > 2 and params[1].lower() in state.asked:

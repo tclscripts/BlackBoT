@@ -162,6 +162,9 @@ MODULES = {
     "securemode": ("securemode", "strictsecured"),
     "link": ("chanlink",),
     "backchan": ("backchan",),
+    "next": ("next", "next-bantime", "next-banmask", "next-reason"),
+    "bt": ("silent",),
+    "quoteofday": ("quoteofday", "quoteofday-showtime"),
 }
 SETTINGS.update({
     "limit": Setting("flag", False, "Keep the channel's limit a little above the number of users, so that a flood of "
@@ -233,6 +236,15 @@ SETTINGS.update({
     "chanlink": Setting("flag", False, "Linked channels share their bans. The bot's owners set it with link."),
     "backchan": Setting("channel", "", "The channel of the team, where the bot tells about the bans of this one. Ban commands "
                                        "given there work on this channel."),
+    "next": Setting("flag", False, "The queue of a help channel: who joins waits in line until a helper calls them with next. "
+                                   "The channel should be moderated (+m)."),
+    "next-bantime": Setting("time", "1m", "next: the time of the bans of noidle."),
+    "next-banmask": Setting("mask", "2", "next: mask type of the bans of noidle."),
+    "next-reason": Setting("text", "You are not permitted to idle in here. Please join again when you need help",
+                           "next: the reason of the bans of noidle."),
+    "silent": Setting("flag", False, "The messages of bt (autobroadcast) are not shown on this channel."),
+    "quoteofday": Setting("flag", False, "Show now and then a quote that was added on this channel with quote add."),
+    "quoteofday-showtime": Setting("time", "1d", "quoteofday: the time between two quotes."),
 })
 for _name, _prot in PROTECTIONS.items():
     _extra = ""
@@ -272,7 +284,7 @@ _NUMBERS = {"xbanlevel": (1, 500), "xbantime": (0, 336), "antilongtextmax": (30,
 # these are periods of the bot's own work: at least this many seconds
 _PERIODS = {"anunt-showtime": 300, "clonescan-scantime": 300, "badchan-scantime": 900, "idle-scantime": 600, "topicrefresh": 1800,
             "voiceme-showtime": 300, "idleopmax": 300, "idlevoicemax": 300, "idlehalfopmax": 300, "idlebanmax": 300,
-            "voiceonmsg-idletime": 300}
+            "voiceonmsg-idletime": 300, "quoteofday-showtime": 1800, "next-bantime": 30}
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 # bot id -> channel in lower case -> name -> value. Read from the database once.

@@ -34,6 +34,9 @@ class Request:
     def is_global(self):
         return bool(self.user_id) and self.bot.sql.sqlite_has_access_flags(self.bot.botId, self.user_id, "Nnm")
 
+    def is_owner(self):
+        return bool(self.user_id) and self.bot.sql.sqlite_has_access_flags(self.bot.botId, self.user_id, "Nn")
+
     def members(self):
         """(nick, ident, host, real name) of the users on the channel, without the bot."""
         return [(r[1], r[2] or "*", r[3] or "*", r[5] or "") for r in list(self.bot.channel_details)
@@ -517,8 +520,8 @@ def _ban_command(name):
         rest = rest[1:] if seconds is not None else rest
         everywhere = bool(rest) and rest[0].lower() in ("global", "-g")
         rest = rest[1:] if everywhere else rest
-        if everywhere and not request.is_global():
-            request.say("Only the bot's owners and masters set global bans.")
+        if everywhere and not request.is_owner():
+            request.say("Only the bot's owners set global bans.")
             return
         channel = request.channel
         if not everywhere and not channel:
@@ -682,7 +685,7 @@ def cmd_ub(request):
     def remove(rows):
         local = [r for r in rows if r[0] == "LOCAL"]
         everywhere = [r for r in rows if r[0] == "GLOBAL"]
-        refused = everywhere and not request.is_global()
+        refused = everywhere and not request.is_owner()
         if refused:
             everywhere = []
         for row in local + everywhere:
@@ -702,7 +705,7 @@ def cmd_ub(request):
                     done += 1
         request.say(f"✅ Removed {done} ban(s) for {target}." if done else f"No ban found for {target}.")
         if refused:
-            request.say("A global ban matches too; only the bot's owners and masters remove those.")
+            request.say("A global ban matches too; only the bot's owners remove those.")
     _search(request, target, only_global, remove)
 
 
