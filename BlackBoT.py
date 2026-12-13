@@ -118,6 +118,7 @@ from core import output, protections, user_lists
 from core.ban_expiration_manager import BanExpirationManager, strip_hops
 from core.send_queue import SendQueue, ACTION
 from core.help import reply
+from core.lag import Watch
 
 # ═══════════════════════════════════════════════════════════════════
 # Initialize Configuration System
@@ -244,6 +245,7 @@ class Bot(irc.IRCClient):
         self.who_waiting = {}  # nick in lower case -> [(Deferred, timeout call)]
         self.send_queue = SendQueue(super().sendLine, reactor,
                                     max_modes=lambda: self.supported.getFeature("MODES") or 3)
+        self.lag_watch = Watch(reactor)
         self.pending_ban_checks = {}
         self.pending_ban_max_age = 3600
         self.pending_ban_max_per_channel = 200
@@ -1033,6 +1035,10 @@ class Bot(irc.IRCClient):
         else:
             reactor.callFromThread(self.send_queue.put, line, priority)
 
+    def _sendHeartbeat(self):
+        self.lag_watch.ping()
+        super()._sendHeartbeat()
+
     def lineReceived(self, line):
         super().lineReceived(line.decode("utf-8", "replace"))
 
@@ -1045,6 +1051,7 @@ class Bot(irc.IRCClient):
         # shutdown stats system
         shutdown_stats_system()
         self.send_queue.close()
+        self.lag_watch.close()
         for nick in list(self.who_waiting):
             self._who_answer(nick, None)
 
@@ -1949,7 +1956,8 @@ class Bot(irc.IRCClient):
                 channel, message = self.message_queue.get(timeout=1)
                 if channel and message:
                     reactor.callFromThread(self.msg, channel, message)
-                time.sleep(self.message_delay)
+                if self.message_delay > 1.5:  # the send queue already keeps the pace that servers accept
+                    time.sleep(self.message_delay)
             except queue.Empty:
                 continue
 
@@ -2401,6 +2409,7 @@ class Bot(irc.IRCClient):
             return
 
         if command == 'PONG':
+            self.lag_watch.pong()
             return
 
         if command == "PRIVMSG":

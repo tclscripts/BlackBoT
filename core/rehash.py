@@ -18,7 +18,7 @@ logger = get_logger("rehash")
 ROOT = Path(__file__).resolve().parent.parent
 
 RESTART_ONLY = {"core.environment_config", "core.log", "core.threading_utils", "core.dcc", "core.dcc_log_handler",
-                "core.optimized_cache", "core.cache_manager", "core.sql_manager"}
+                "core.optimized_cache", "core.cache_manager", "core.sql_manager", "core.lag"}
 # objects that live as long as the connection: they get the new class when it starts up the same way
 LIVE_OBJECTS = ("sql", "plugin_manager", "ban_expiration_manager", "send_queue")
 

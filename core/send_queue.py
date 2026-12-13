@@ -9,7 +9,7 @@ fills a 1 KB buffer and is disconnected with "Excess Flood". This queue follows 
 
 import re
 import time
-from collections import deque
+from collections import OrderedDict, deque
 
 NOW, ACTION, TEXT, QUERY = range(4)
 
@@ -33,6 +33,33 @@ def line_priority(line):
     return ACTION
 
 
+class Texts:
+    """Messages that wait, one from each channel or user in turn: a long list on one channel
+    does not hold back a short answer on another."""
+
+    def __init__(self):
+        self._targets = OrderedDict()
+
+    def __len__(self):
+        return sum(map(len, self._targets.values()))
+
+    def append(self, line):
+        self._targets.setdefault(line.split(" ", 2)[1].lower(), deque()).append(line)
+
+    def __getitem__(self, index):  # the next one is [0], as in a deque
+        return next(iter(self._targets.values()))[index]
+
+    def popleft(self):
+        target, lines = self._targets.popitem(last=False)
+        line = lines.popleft()
+        if lines:
+            self._targets[target] = lines  # at the end: the others come first
+        return line
+
+    def clear(self):
+        self._targets.clear()
+
+
 class SendQueue:
     LINE_COST = 2.0  # seconds the server needs for a line
     BURST = 10.0  # seconds of work the server takes at once
@@ -44,7 +71,7 @@ class SendQueue:
         self._reactor = reactor
         self._max_modes = max_modes
         self._clock = clock
-        self._queues = [deque() for _ in range(4)]
+        self._queues = [deque(), deque(), Texts(), deque()]
         self._busy_until = 0.0
         self._buffered = deque()  # (time the server reads the line, size)
         self._timer = None
