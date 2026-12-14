@@ -161,7 +161,7 @@ def _proxycheck_lookup(ip: str, timeout=5):
         True if proxy, False if not, None on error
     """
     try:
-        url = f"http://proxycheck.io/v1/{ip}"
+        url = f"https://proxycheck.io/v2/{ip}?vpn=1"
         r = requests.get(url, timeout=timeout)
 
         if r.status_code != 200:
@@ -170,7 +170,7 @@ def _proxycheck_lookup(ip: str, timeout=5):
         data = r.json()
 
         # proxycheck returns a dict keyed by the IP:
-        # { "status":"ok", "IP":"x.x.x.x", "x.x.x.x": {"proxy":"yes"/"no", ... } }
+        # { "status":"ok", "x.x.x.x": {"proxy":"yes"/"no", "type":"VPN" } }
         node = data.get(ip)
         if isinstance(node, dict):
             p = (node.get("proxy") or "").lower()

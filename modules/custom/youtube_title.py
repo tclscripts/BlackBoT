@@ -38,8 +38,8 @@ PLUGIN_INFO = {
 
 # Detect common YouTube URL forms (watch, youtu.be, shorts)
 YOUTUBE_RE = re.compile(
-    r"(https?://(?:www\.)?"
-    r"(?:youtube\.com/(?:watch\?v=|shorts/|embed/)|youtu\.be/)"
+    r"(https?://(?:www\.|m\.|music\.)?"
+    r"(?:youtube\.com/(?:watch\?(?:[^\s#]*&)?v=|shorts/|embed/|live/)|youtu\.be/)"
     r"[A-Za-z0-9_\-]{6,}(?:[^\s]*)?)",
     re.IGNORECASE
 )
@@ -70,6 +70,17 @@ def _safe_text(s: Optional[str]) -> str:
     # avoid IRC control chars
     s = re.sub(r"[\x00-\x1F\x7F]", "", s)
     return s
+
+
+def _title_only(url: str) -> Optional[dict]:
+    """Title and channel from YouTube itself, for when yt-dlp is too old for the site."""
+    import requests
+    try:
+        r = requests.get("https://www.youtube.com/oembed", params={"url": url, "format": "json"}, timeout=8)
+        data = r.json() if r.status_code == 200 else {}
+        return {"title": data["title"], "uploader": data.get("author_name")} if data.get("title") else None
+    except Exception:
+        return None
 
 
 class Plugin(PluginBase):
@@ -170,8 +181,9 @@ class Plugin(PluginBase):
                 return info if isinstance(info, dict) else None, None
 
             except Exception as e:
-                logger.error(f"yt-dlp extract error: {e}", exc_info=True)
-                return None, "Could not fetch YouTube info."
+                logger.warning(f"yt-dlp: {e}")
+                info = _title_only(url)
+                return info, None if info else "Could not fetch YouTube info."
 
         def done(result):
             info, err = result
@@ -186,7 +198,8 @@ class Plugin(PluginBase):
             parts = ["▶️ YouTube:"]
             if title:
                 parts.append(title)
-            parts.append(f"[{duration}]")
+            if info.get("duration"):
+                parts.append(f"[{duration}]")
             if uploader:
                 parts.append(f"• {uploader}")
 

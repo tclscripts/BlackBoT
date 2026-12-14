@@ -8,6 +8,7 @@ import ipaddress
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Tuple, Optional
 
 try:
@@ -389,9 +390,9 @@ def ip_info(ip_or_host: str) -> Dict[str, object]:
 
     timeout = int(getattr(s, "net_ipinfo_timeout", 5))
     endpoints = [
-        ("ipapi.co",  f"https://ipapi.co/{ip}/json/"),
         ("ipwho.is",  f"https://ipwho.is/{ip}"),
         ("ipinfo.io", f"https://ipinfo.io/{ip}/json"),
+        ("ipapi.co",  f"https://ipapi.co/{ip}/json/"),  # answers few questions without an account
     ]
 
     def _normalize(name: str, data: dict) -> Dict[str, object]:
@@ -472,7 +473,7 @@ def format_ipinfo(result: Dict[str, object]) -> List[str]:
 
 
 # ───────────────────────────────────────────────────────────────────────────────
-# ASN info — bgp.tools → peeringdb (+enrich bgpview) → bgpview
+# ASN info — RIPEstat, completed with PeeringDB
 # ───────────────────────────────────────────────────────────────────────────────
 
 def _extract_asn_number(sas: str | None) -> Optional[int]:
@@ -482,6 +483,37 @@ def _extract_asn_number(sas: str | None) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+def _http_get_json(url: str, timeout: int):
+    if requests is None:
+        return None
+    try:
+        r = requests.get(url, timeout=timeout)
+        if r.status_code != 200:
+            return None
+        return r.json()
+    except Exception:
+        return None
+
+
+def _ripestat(call: str, resource) -> dict:
+    """One answer of RIPEstat, {} when there is none."""
+    j = _http_get_json(f"https://stat.ripe.net/data/{call}/data.json?resource={resource}&sourceapp=blackbot", 6)
+    data = j.get("data") if isinstance(j, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def _together(jobs: list) -> list:
+    """The results of several questions asked at once (RIPEstat allows 8)."""
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        return list(pool.map(lambda job: job[0](*job[1:]), jobs))
+
+
+def _peeringdb(asn_num: int) -> dict:
+    j = _http_get_json(f"https://www.peeringdb.com/api/net?asn={asn_num}", 5)
+    rows = j.get("data") if isinstance(j, dict) else None
+    return rows[0] if isinstance(rows, list) and rows else {}
+
+
 def asn_info(target: str) -> Dict[str, object]:
     _refresh_asn_cache_settings()
 
@@ -489,7 +521,9 @@ def asn_info(target: str) -> Dict[str, object]:
     if not t:
         return {"ok": False, "error": "Empty input"}
 
-    asn_num = _extract_asn_number(t)
+    asn_num = int(t) if t.isdigit() else None
+    if asn_num is None and re.fullmatch(r"(?i)AS\d+", t):
+        asn_num = _extract_asn_number(t)
     if asn_num is None:
         # normalizează la IP
         try:
@@ -499,6 +533,9 @@ def asn_info(target: str) -> Dict[str, object]:
         if ip:
             res = ip_info(ip)
             asn_num = _extract_asn_number(res.get("asn")) if res.get("ok") else None
+            if asn_num is None:
+                found = _ripestat("network-info", ip).get("asns") or []
+                asn_num = int(found[0]) if found and str(found[0]).isdigit() else None
 
     if asn_num is None:
         return {"ok": False, "error": "Could not determine ASN from input"}
@@ -506,158 +543,60 @@ def asn_info(target: str) -> Dict[str, object]:
     if requests is None:
         return {"ok": False, "error": "requests module not available"}
 
-    timeout = int(getattr(s, "net_ipinfo_timeout", 5))
     AS = f"AS{asn_num}"
+    now = time.time()
+    with _ASN_CACHE_LOCK:
+        hit = _ASN_CACHE.get(AS)
+        if hit and now - hit[0] < (_ASN_TTL_OK if hit[1].get("ok") else _ASN_TTL_ERR):
+            return hit[1].copy()
 
-    # 0) BGP.Tools (primar)
-    def from_bgptools() -> Optional[dict]:
-        try:
-            r = requests.get(f"https://bgp.tools/api/{AS}", timeout=timeout)
-            if r.status_code != 200:
-                return None
-            j = r.json() or {}
-            if not isinstance(j, dict) or not j.get("asn"):
-                return None
-            return {
-                "ok": True,
-                "provider": "bgp.tools",
-                "asn": j.get("asn"),
-                "name": j.get("name") or j.get("org"),
-                "country": j.get("country"),
-                "rir": j.get("rir"),
-                "prefixes": j.get("prefixes"),
-                "peers": j.get("peers"),
-                "upstreams": j.get("upstreams"),
-                "downstreams": j.get("downstreams"),
-                "org": j.get("org") or j.get("name"),
-                "website": j.get("website") or j.get("org_site"),
-                "raw": j
-            }
-        except Exception:
-            return None
+    overview, country, rirs, routing, around, peering = _together([
+        (_ripestat, "as-overview", AS), (_ripestat, "rir-stats-country", AS), (_ripestat, "rir", AS),
+        (_ripestat, "routing-status", AS), (_ripestat, "asn-neighbours", AS), (_peeringdb, asn_num)])
 
-    bgpt = from_bgptools()
-    if bgpt and bgpt.get("ok") and bgpt.get("prefixes"):
-        return bgpt
+    # "GOOGLE - Google LLC"
+    holder = overview.get("holder") or ""
+    if not holder and not peering:
+        result = {"ok": False, "error": f"ASN lookup failed for {AS}"}
+    else:
+        space = routing.get("announced_space") or {}
+        v4, v6 = ((space.get(v) or {}).get("prefixes") for v in ("v4", "v6"))
+        counts = around.get("neighbour_counts") or {}
+        places = country.get("located_resources") or []
+        registries = rirs.get("rirs") or []
+        result = {
+            "ok": True,
+            "provider": "+".join(n for n, d in (("ripestat", overview), ("peeringdb", peering)) if d),
+            "asn": AS,
+            "name": holder or peering.get("name"),
+            "org": peering.get("name_long") or peering.get("name") or holder,
+            "country": places[0].get("location") if places else None,
+            "rir": registries[0].get("rir") if registries else None,
+            "prefixes": None if v4 is None and v6 is None else (v4 or 0) + (v6 or 0),
+            "prefixes4": v4,
+            "prefixes6": v6,
+            "peers": counts.get("unique"),
+            "upstreams": counts.get("left"),
+            "downstreams": counts.get("right"),
+            "neighbours": around.get("neighbours") or [],
+            "website": peering.get("website") or None,
+            "traffic": peering.get("info_traffic"),
+            "ratio": peering.get("info_ratio"),
+            "scope": peering.get("info_scope"),
+            "ipv6": peering.get("info_ipv6"),
+            "ix_count": peering.get("ix_count"),
+            "fac_count": peering.get("fac_count"),
+            "policy_url": peering.get("policy_url"),
+            "irr_as_set": peering.get("irr_as_set"),
+        }
 
-    # 1) PeeringDB (fallback 1)
-    try:
-        r = requests.get(f"https://peeringdb.com/api/net?asn={asn_num}", timeout=timeout)
-        if r.status_code == 200:
-            j = r.json() or {}
-            rows = j.get("data") or []
-            if isinstance(rows, list) and rows:
-                d = rows[0]
-                name = d.get("name") or d.get("aka") or ""
-                org = d.get("name_long") or d.get("aka") or name
-                website = d.get("website") or ""
-                rir_status = d.get("rir_status")  # ex: "ok"
-                rir = rir_status or None
-                pref4 = d.get("info_prefixes4")
-                pref6 = d.get("info_prefixes6")
-                total = None
-                try:
-                    p4 = int(pref4) if str(pref4).isdigit() else 0
-                    p6 = int(pref6) if str(pref6).isdigit() else 0
-                    total = (p4 or 0) + (p6 or 0)
-                except Exception:
-                    total = None
-
-                result = {
-                    "ok": True,
-                    "provider": "peeringdb",
-                    "asn": AS,
-                    "name": name or None,
-                    "country": None,
-                    "rir": rir,
-                    "prefixes": total,
-                    "peers": None,
-                    "upstreams": None,
-                    "downstreams": None,
-                    "org": org or name or None,
-                    "website": website or None,
-                    "raw": j,
-
-                    # extra PeeringDB
-                    "prefixes4": pref4,
-                    "prefixes6": pref6,
-                    "traffic": d.get("info_traffic"),
-                    "ratio": d.get("info_ratio"),
-                    "scope": d.get("info_scope"),
-                    "ipv6": d.get("info_ipv6"),
-                    "ix_count": d.get("ix_count"),
-                    "fac_count": d.get("fac_count"),
-                    "policy_url": d.get("policy_url"),
-                    "irr_as_set": d.get("irr_as_set"),
-                }
-
-                # dacă lipsesc câmpuri, completăm din bgp.tools dacă există
-                if bgpt and bgpt.get("ok"):
-                    for k in ["country", "rir", "prefixes", "peers", "upstreams", "downstreams", "website", "name", "org"]:
-                        if result.get(k) in (None, "", "-", 0) and bgpt.get(k):
-                            result[k] = bgpt.get(k)
-                    result["provider"] = "peeringdb+bgp.tools"
-                else:
-                    # altfel completăm cu bgpview
-                    try:
-                        rb = requests.get(f"https://api.bgpview.io/asn/{AS}", timeout=timeout)
-                        if rb.status_code == 200:
-                            jb = rb.json() or {}
-                            db = jb.get("data") or {}
-                            if not result.get("country"):
-                                result["country"] = db.get("country_code")
-                            if not result.get("prefixes") and db.get("prefixes_count"):
-                                result["prefixes"] = db.get("prefixes_count")
-                            for ksrc, kdst in (("peers_count","peers"),("upstreams_count","upstreams"),("downstreams_count","downstreams")):
-                                if not result.get(kdst) and db.get(ksrc):
-                                    result[kdst] = db.get(ksrc)
-                            alloc = db.get("rir_allocation") or {}
-                            rir_name = alloc.get("rir_name") or db.get("rir") or None
-                            alloc_date = (alloc.get("date_allocated") or "").split(" ")[0] if alloc.get("date_allocated") else None
-                            rir_fmt = f"{rir_name} ({alloc_date})" if (rir_name and alloc_date) else (rir_name or None)
-                            if not result.get("rir") and rir_fmt:
-                                result["rir"] = rir_fmt
-                            result["provider"] = "peeringdb+bgpview.io"
-                    except Exception:
-                        pass
-
-                return result
-    except Exception:
-        pass
-
-    # 2) fallback doar bgp.tools sau bgpview dacă nimic nu a mers
-    if bgpt and bgpt.get("ok"):
-        return bgpt
-
-    try:
-        r = requests.get(f"https://api.bgpview.io/asn/{AS}", timeout=timeout)
-        if r.status_code == 200:
-            j = r.json() or {}
-            d = j.get("data") or {}
-            if d:
-                alloc = d.get("rir_allocation") or {}
-                rir_name = alloc.get("rir_name") or d.get("rir") or None
-                alloc_date = (alloc.get("date_allocated") or "").split(" ")[0] if alloc.get("date_allocated") else None
-                rir_fmt = f"{rir_name} ({alloc_date})" if (rir_name and alloc_date) else (rir_name or None)
-                return {
-                    "ok": True,
-                    "provider": "bgpview.io",
-                    "asn": AS,
-                    "name": d.get("name") or d.get("description_short"),
-                    "country": d.get("country_code"),
-                    "rir": rir_fmt,
-                    "prefixes": d.get("prefixes_count"),
-                    "peers": d.get("peers_count"),
-                    "upstreams": d.get("upstreams_count"),
-                    "downstreams": d.get("downstreams_count"),
-                    "org": d.get("description_full") or d.get("name"),
-                    "website": d.get("website"),
-                    "raw": j
-                }
-    except Exception:
-        pass
-
-    return {"ok": False, "error": f"ASN lookup failed for {AS}"}
+    with _ASN_CACHE_LOCK:
+        if len(_ASN_CACHE) >= _ASN_MAXSIZE:
+            for k, _ in sorted(_ASN_CACHE.items(), key=lambda kv: kv[1][0])[: max(1, _ASN_MAXSIZE // 10)]:
+                _ASN_CACHE.pop(k, None)
+        if not result["ok"] or (overview and routing and around):  # ask again for what is missing
+            _ASN_CACHE[AS] = (now, result)
+    return result.copy()
 
 
 def format_asn(result: Dict[str, object]) -> List[str]:
@@ -698,88 +637,28 @@ def format_asn(result: Dict[str, object]) -> List[str]:
 # ASN FULL — mostre prefixe / relații cu fetch on-demand (fără cache global)
 # ───────────────────────────────────────────────────────────────────────────────
 
-def _http_get_json(url: str, timeout: int):
-    if requests is None:
-        return None
-    try:
-        r = requests.get(url, timeout=timeout)
-        if r.status_code != 200:
-            return None
-        return r.json()
-    except Exception:
-        return None
-
-
-def _bgpview_prefixes(asn: str, timeout: int) -> dict:
-    """Returnează: {'v4': [cidr,...], 'v6':[cidr,...]} (fără cache global)."""
-    j = _http_get_json(f"https://api.bgpview.io/asn/{asn}/prefixes", timeout)
-    res = {"v4": [], "v6": []}
-    if j and (d := j.get("data")):
-        res["v4"] = [p.get("prefix") for p in (d.get("ipv4_prefixes") or []) if p.get("prefix")]
-        res["v6"] = [p.get("prefix") for p in (d.get("ipv6_prefixes") or []) if p.get("prefix")]
-    return res
-
-
-def _bgpview_rel(asn: str, rel: str, timeout: int) -> List[dict]:
-    """
-    rel ∈ {'peers','upstreams','downstreams'} → listă dict cu asn/name/cc (fără cache global).
-    """
-    j = _http_get_json(f"https://api.bgpview.io/asn/{asn}/{rel}", timeout)
-    out: List[dict] = []
-    if j and (d := j.get("data")) and isinstance(d, list):
-        for r in d:
-            out.append({
-                "asn": f"AS{r.get('asn')}" if r.get("asn") else "",
-                "name": r.get("name") or r.get("description") or "",
-                "cc": r.get("country_code") or ""
-            })
-    return out
-
-
 def asn_full(target: str, *, sample: int = 6) -> dict:
-    """
-    Extins: bază din asn_info (PeeringDB + enrich bgpview/bgp.tools),
-    apoi mostre prefixe și relații din BGPView — fără cache global.
-    """
-    base = asn_info(target)
-    if not base.get("ok"):
-        return base
+    """asn_info, with some of the prefixes and of the neighbours by name."""
+    out = asn_info(target)
+    if not out.get("ok"):
+        return out
 
-    timeout = int(getattr(s, "net_ipinfo_timeout", 5))
-    asn = base["asn"]  # ex. 'AS32934'
+    prefixes = [p.get("prefix") or "" for p in _ripestat("announced-prefixes", out["asn"]).get("prefixes") or []]
+    v4 = [p for p in prefixes if "." in p]
+    v6 = [p for p in prefixes if ":" in p]
+    out["v4_count"] = len(v4) or out.get("prefixes4") or 0
+    out["v6_count"] = len(v6) or out.get("prefixes6") or 0
+    out["v4_sample"], out["v6_sample"] = v4[:sample], v6[:sample]
 
-    pref = _bgpview_prefixes(asn, timeout)
-    peers = _bgpview_rel(asn, "peers", timeout)
-    ups   = _bgpview_rel(asn, "upstreams", timeout)
-    downs = _bgpview_rel(asn, "downstreams", timeout)
-
-    out = dict(base)
-    v4_all, v6_all = pref.get("v4") or [], pref.get("v6") or []
-    out["v4_count"] = len(v4_all)
-    out["v6_count"] = len(v6_all)
-    out["v4_sample"] = v4_all[:sample]
-    out["v6_sample"] = v6_all[:sample]
-
-    def _names(lst: List[dict]):
-        labels: List[str] = []
-        for x in lst[:sample]:
-            a = (x.get("asn") or "").strip()
-            n = (x.get("name") or "").strip()
-            labels.append(f"{a} {n}".strip() if a or n else "-")
-        return labels
-
-    out["peers_count"] = len(peers)
-    out["upstreams_count"] = len(ups)
-    out["downstreams_count"] = len(downs)
-    out["peers_sample"] = _names(peers)
-    out["upstreams_sample"] = _names(ups)
-    out["downstreams_sample"] = _names(downs)
-
-    prov = out.get("provider") or ""
-    if "bgpview.io" not in prov:
-        prov = (prov + "+bgpview.io") if prov else "bgpview.io"
-    out["provider"] = prov
-    out["ok"] = True
+    around = sorted(out.get("neighbours") or [], key=lambda n: -(n.get("power") or 0))
+    samples = {key: [n["asn"] for n in around if n.get("type") == kind and n.get("asn")][:sample]
+               for key, kind in (("peers", "uncertain"), ("upstreams", "left"), ("downstreams", "right"))}
+    wanted = sorted({n for numbers in samples.values() for n in numbers})
+    names = dict(zip(wanted, _together([(_ripestat, "as-overview", f"AS{n}") for n in wanted])))
+    for key, numbers in samples.items():
+        out[f"{key}_count"] = out.get(key)
+        # "GOOGLE - Google LLC": the short name is enough here
+        out[f"{key}_sample"] = [f"AS{n} {(names[n].get('holder') or '').split(' - ')[0]}".strip() for n in numbers]
     return out
 
 

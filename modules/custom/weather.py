@@ -23,7 +23,7 @@ Based on existing weather module logic. :contentReference[oaicite:1]{index=1}
 import os
 import sqlite3
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import requests
 from twisted.internet.threads import deferToThread
@@ -56,7 +56,7 @@ ACCESS = {
 # ---------------------------------------------------------------------------
 
 API_KEY = os.getenv("OPENWEATHER_API_KEY", "")
-BASE_URL = "http://api.openweathermap.org/data/2.5/weather"
+BASE_URL = "https://api.openweathermap.org/data/2.5/weather"
 
 WEATHER_ICONS = {
     "Clear": "☀️",
@@ -261,7 +261,9 @@ def _fetch_weather_data(city: str):
         return None, f"❌ API Error: {r.status_code}"
 
     except Exception as e:
-        return None, f"❌ Connection error: {e}"
+        # the text of the error has the whole address in it, with the key
+        logger.warning(f"Weather: no answer ({type(e).__name__})")
+        return None, "❌ The weather site does not answer. Try again later."
 
 
 def _format_output(data: dict) -> str:
@@ -299,8 +301,10 @@ def _format_output(data: dict) -> str:
         sunrise_ts = sysd.get("sunrise")
         sunset_ts = sysd.get("sunset")
         if isinstance(sunrise_ts, (int, float)) and isinstance(sunset_ts, (int, float)):
-            sunrise = datetime.fromtimestamp(sunrise_ts).strftime("%H:%M")
-            sunset = datetime.fromtimestamp(sunset_ts).strftime("%H:%M")
+            # the hours of the city, not of the server
+            there = timezone(timedelta(seconds=int(data.get("timezone") or 0)))
+            sunrise = datetime.fromtimestamp(sunrise_ts, there).strftime("%H:%M")
+            sunset = datetime.fromtimestamp(sunset_ts, there).strftime("%H:%M")
             daylight = int(sunset_ts - sunrise_ts)
             dh = daylight // 3600
             dm = (daylight % 3600) // 60

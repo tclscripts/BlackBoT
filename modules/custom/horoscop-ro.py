@@ -247,15 +247,15 @@ class Plugin(PluginBase):
         if sub in ("help", "h", "?"):
             pm = getattr(bot, "plugin_manager", None)
             if pm and hasattr(pm, "send_command_help"):
-                return pm.send_command_help(bot, feedback, channel, nick, host, "horoscop_ro")
-            bot.send_message(feedback, f"Usage: {config.char}horoscop_ro [zodie] [azi|maine|ieri] | {config.char}horoscop_ro sign <zodie>")
+                return pm.send_command_help(bot, feedback, channel, nick, host, "horoscop")
+            bot.send_message(feedback, f"Usage: {config.char}horoscop [zodie] [azi|maine|ieri] | {config.char}horoscop sign <zodie>")
             return
 
         if sub == "sign":
             raw = " ".join(args[1:]).strip()
             z = _normalize_zodie(raw)
             if not z:
-                bot.send_message(feedback, f"⚠️ Usage: {config.char}horoscop_ro sign <zodie>")
+                bot.send_message(feedback, f"⚠️ Usage: {config.char}horoscop sign <zodie>")
                 return
             if self.db.set_zodie(nick, z):
                 bot.send_message(feedback, f"✅ Zodie salvată: {z}")
@@ -274,7 +274,7 @@ class Plugin(PluginBase):
             else:
                 zodie = _normalize_zodie(args[0])
                 if not zodie:
-                    bot.send_message(feedback, f"❌ Zodie invalidă '{args[0]}'. Scrie: {config.char}horoscop_ro help")
+                    bot.send_message(feedback, f"❌ Zodie invalidă '{args[0]}'. Scrie: {config.char}horoscop help")
                     return
                 if len(args) > 1:
                     day = _normalize_day(args[1])
@@ -282,7 +282,7 @@ class Plugin(PluginBase):
         if not zodie:
             zodie = self.db.get_zodie(nick)
             if not zodie:
-                bot.send_message(feedback, f"{nick}: scrie {config.char}horoscop_ro Berbec (sau setează: {config.char}horoscop_ro sign Berbec).")
+                bot.send_message(feedback, f"{nick}: scrie {config.char}horoscop Berbec (sau setează: {config.char}horoscop sign Berbec).")
                 return
 
         def work():
