@@ -13,7 +13,7 @@ from functools import lru_cache
 from twisted.internet import reactor, threads
 
 from core import channel_actions as actions
-from core import automodes, bot_commands, channel_modules, module_commands, user_lists
+from core import automodes, bot_commands, channel_modules, lang, module_commands, user_lists
 from core import channel_settings as settings
 from core.channel_commands import Request, _build_mask, _place_ban
 from core.channel_settings import PROTECTIONS
@@ -325,7 +325,8 @@ def _joined(bot, channel, nick, ident, host):
         if _too_often(state, ("joins", channel.lower()), *settings.rate(bot, channel, "joinflood")):
             if lock(bot, channel, settings.get(bot, channel, "joinflood-modes")):
                 logger.info(f"antijoinflood on {channel}: closed for {LOCK_SECONDS} seconds")
-                bot.send_notice("@" + channel, f"Join flood on {channel}: closed for {LOCK_SECONDS} seconds.")
+                bot.send_notice("@" + channel, lang.tell(
+                    bot, channel, f"Join flood on {channel}: closed for {LOCK_SECONDS} seconds."))
     for flag, text in (("badident", ident.lstrip("~")), ("badhost", host)):
         found = _on(bot, channel, flag) and _listed(bot, channel, flag, text)
         if found and punish(bot, channel, flag, nick, ident, host, found):
@@ -352,7 +353,8 @@ def _check_nick(bot, channel, nick, ident, host):
     if not wait:
         punish(bot, channel, "badnick", nick, ident, host, found)
     elif actions.can_act(bot, channel) and not _exempt(_Automatic(bot, channel, "badnick"), nick, ident, host):
-        bot.send_message(nick, f"Your nick is not allowed on {channel}. You have {wait} seconds to change it.")
+        bot.send_message(nick, lang.tell(
+            bot, channel, f"Your nick is not allowed on {channel}. You have {wait} seconds to change it."))
         reactor.callLater(wait, _nick_again, bot.botId, channel, nick, ident, host, found)
 
 

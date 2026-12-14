@@ -21,8 +21,8 @@ def bold(text):
 
 def reply(bot, feedback, nick, lines):
     for line in lines:
-        if feedback.startswith("#") and not isinstance(feedback, Output):
-            bot.send_notice(nick, line)
+        if feedback.startswith("#") and not getattr(feedback, "way", ""):
+            bot.send_notice(nick, feedback.said(line) if isinstance(feedback, Output) else line)
         else:
             bot.send_message(feedback, line)
 

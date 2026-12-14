@@ -140,11 +140,12 @@ command_definitions = [
      'flags': '-', 'id': '27'},
 
     {'name': 'myset',
-     'description': 'Change your user settings.\nUsage: !myset <setting> <value>\nAllowed settings: email, greet, autologin (on|off), autoinvite (on|off), noteexpire (time|off), output (notice|chan|msg|reset), botlink, botlink_ip, botlink_port.\n'
+     'description': 'Change your user settings.\nUsage: !myset <setting> <value>\nAllowed settings: email, greet, autologin (on|off), autoinvite (on|off), noteexpire (time|off), lang (en|ro|reset), output (notice|chan|msg|reset), botlink, botlink_ip, botlink_port.\n'
                     'Examples:\n  !myset output notice\n  !myset output show\n  !myset greet Good evening to all\n'
-                    '  !myset autoinvite on\n  !myset noteexpire 30d\n'
+                    '  !myset autoinvite on\n  !myset noteexpire 30d\n  !myset lang ro\n'
                     'Notes:\n- output is how you get my answers to commands on a channel: by notice, on the channel '
                     'or in private. Only for you.\n- greet is a line that I show when you join a channel with +greetline; reset removes it.\n'
+                    '- lang is the language of my answers, on any channel; reset uses the one of the channel.\n'
                     '- autoinvite: when somebody kicks you from a channel where you have access, I invite you back.\n'
                     '- noteexpire: notes that you have read are removed when they are older than this.\n- Some settings may require re-authentication.',
      'flags': '-', 'id': '28'},

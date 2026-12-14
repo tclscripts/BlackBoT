@@ -8,14 +8,20 @@ _OTHER_NAMES = {"channel": "chan", "private": "msg", "privmsg": "msg", "prv": "m
 
 
 class Output(str):
-    """The channel where a command was given, with the way its user wants the answer."""
+    """Where a command was given, with the way ("" is the normal one) and the language its user wants the answer."""
+    lang = None
 
     def __new__(cls, channel, nick, way):
         self = super().__new__(cls, channel)
         self.nick, self.way = nick, way
         return self
 
+    def said(self, message):
+        from core import lang  # it needs this file itself
+        return lang.translate(self.lang, message) if self.lang else message
+
     def send(self, bot, message):
+        message = self.said(message)
         if self.way == "notice":
             bot.send_notice(self.nick, "\n".join(bot.split_irc_message_strings(message)))
         else:

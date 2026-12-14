@@ -13,7 +13,7 @@ from twisted.internet import reactor
 
 from core import channel_actions as actions
 from core import channel_settings as settings
-from core import bot_commands, help_queue, links, protections, undernet_tools
+from core import bot_commands, help_queue, lang, links, protections, undernet_tools
 from core.ban_expiration_manager import mask_to_regex, user_forms
 from core.channel_commands import _build_mask, _place_ban
 from core.environment_config import config
@@ -223,7 +223,7 @@ def scan_clones(bot, channel):
         if not any(_trusted(bot, channel, "clonescan", r[1], r[2] or "*", r[3]) for r in rows) and _ban(
                 bot, channel, "clonescan", rows[0][1], rows[0][2] or "*", rows[0][3], 1,
                 settings.seconds(bot, channel, "clonescan-bantime"), settings.get(bot, channel, "clonescan-reason")):
-            bot.send_notice("@" + channel, f"{len(rows)} clones from {host}: {nicks}"[:380])
+            bot.send_notice("@" + channel, lang.tell(bot, channel, f"{len(rows)} clones from {host}: {nicks}"[:380]))
     return found
 
 
@@ -307,8 +307,9 @@ def _found_on(state, bot, nick, text):
         wait, warned = settings.get(bot, channel, "badchan-banwait"), state.warned.get(key)
         if settings.get(bot, channel, "badchan-bmethod") == 1 and warned is None:
             state.warned[key] = time.monotonic()
-            bot.send_message(row[1], f"You are also on {found[0]}, which is not allowed for users of {channel}. "
-                                     f"You have {wait} seconds to leave it, otherwise you will be banned here.")
+            bot.send_message(row[1], lang.tell(
+                bot, channel, f"You are also on {found[0]}, which is not allowed for users of {channel}. "
+                              f"You have {wait} seconds to leave it, otherwise you will be banned here."))
             reactor.callLater(wait, _again, bot.botId, row[1])
             continue
         if warned is not None and time.monotonic() - warned < wait - 1:
@@ -317,7 +318,7 @@ def _found_on(state, bot, nick, text):
         if _ban(bot, channel, "badchan", row[1], row[2] or "*", row[3], int(settings.get(bot, channel, "badchan-banmask")),
                 settings.seconds(bot, channel, "badchan-bantime"), found[1] or settings.get(bot, channel, "badchan-reason")) \
                 and settings.get(bot, channel, "showbadchan"):
-            bot.send_notice("@" + channel, f"{row[1]} was also on {found[0]}.")
+            bot.send_notice("@" + channel, lang.tell(bot, channel, f"{row[1]} was also on {found[0]}."))
 
 
 def _again(bot_id, nick):
@@ -398,7 +399,7 @@ def _gags(state, bot, channel):
         if gag[1] and time.time() > gag[1] and bot._has_channel_op(channel):
             ungag(bot, channel, gag)
             if any(r[1].lower() == gag[3].lower() for r in rows_of(bot, channel)):
-                bot.send_message(channel, f"{gag[3]} can write again on {channel}.")
+                bot.send_message(channel, lang.tell(bot, channel, f"{gag[3]} can write again on {channel}."))
 
 
 def _gag_left(bot, channel, nick, ident, host):
@@ -423,7 +424,8 @@ def _voiceme(state, bot, channel):
         return
     state.last[key] = time.monotonic()
     who = "" if settings.get(bot, channel, "nologged") else " You must be logged in to X, with a hidden host (mode +x)."
-    bot.send_message(channel, f"{channel} is moderated. To be able to write: /msg {bot.nickname} voiceme {channel}{who}")
+    bot.send_message(channel, lang.tell(
+        bot, channel, f"{channel} is moderated. To be able to write: /msg {bot.nickname} voiceme {channel}{who}"))
 
 
 def _devoice(state, bot, channel):
@@ -500,10 +502,11 @@ def joined(bot, channel, nick, ident, host):
                 text, nick=nick, chan=channel, count=count, countchan=len(rows_of(bot, channel)),
                 time=time.strftime("%d.%m.%Y %H:%M"), botnick=bot.nickname))
         if votes:
-            bot.send_notice(nick, f"Votes open on {channel}: {', '.join(f'{v[0]} ({v[1]})' for v in votes[:5])} ; "
-                                  f"see one: {config.char}vote <number>")
+            bot.send_notice(nick, lang.tell(
+                bot, channel, f"Votes open on {channel}: {', '.join(f'{v[0]} ({v[1]})' for v in votes[:5])} ; "
+                              f"see one: {config.char}vote <number>"))
     if bot.sql.sqlite_unread_notes(bot.botId):
-        reactor.callLater(6, _tell_notes, bot, nick, ident, host)  # the bot has recognized them by then
+        reactor.callLater(6, _tell_notes, bot, channel, nick, ident, host)  # the bot has recognized them by then
 
 
 def count_join(bot, channel):
@@ -512,7 +515,7 @@ def count_join(bot, channel):
     return count
 
 
-def _tell_notes(bot, nick, ident, host):
+def _tell_notes(bot, channel, nick, ident, host):
     if not getattr(bot, "connected", False):
         return
     lhost = bot.get_hostname(nick, f"{ident}@{host}", 0)
@@ -522,7 +525,7 @@ def _tell_notes(bot, nick, ident, host):
     state = state_of(bot)
     if unread and bot.is_logged_in(user_id, lhost) and user_id not in state.told:
         state.told[user_id] = time.monotonic()
-        bot.send_notice(nick, f"You have {unread} unread note(s): {config.char}note inbox")
+        bot.send_notice(nick, lang.tell(bot, channel, f"You have {unread} unread note(s): {config.char}note inbox", user_id))
 
 
 def _parted(bot, channel, nick):
@@ -567,8 +570,8 @@ def _modes(state, bot, channel, user, params):
     if len(work) > 1:
         for sign, who in work:
             bot.set_mode(channel, sign == "+", "o", who)
-        bot.send_notice(nick, f"On {channel} only users with access on the bot may "
-                              f"{'take op from others' if taken else 'give op to others'}.")
+        bot.send_notice(nick, lang.tell(bot, channel, f"On {channel} only users with access on the bot may "
+                                                      f"{'take op from others' if taken else 'give op to others'}."))
 
 
 def before(bot, command, user, params):

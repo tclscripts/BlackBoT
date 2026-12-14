@@ -241,6 +241,20 @@ Every user with access can choose how to receive the bot's answers. The choice a
 !myset output reset      back to normal
 ```
 
+### Language
+
+The bot answers in English or Romanian. Each user can choose a language, and each channel can have its own:
+
+```
+!myset lang ro           your answers, on every channel
+!myset lang reset        back to the language of the channel
+!set lang ro             the channel: answers, messages of the bot, normal kick and ban reasons
+```
+
+A user's own choice comes first, then the channel's, then English. Reasons and messages that you wrote yourself are never translated. `!help`, `!man`, the technical reports (`!status`, `!dns`, `!asn`, `!user`) and the plugins are in English for now.
+
+To add a language, copy `core/lang_ro.py`, translate the texts on the right, and list the new file in `core/lang.py`.
+
 ## Access levels
 
 | Flag | Level | Scope |
@@ -409,7 +423,7 @@ You can only change users whose level is below your own.
 | `auth <user> <password>`, `deauth` | Log in and out (private message) |
 | `auth save` | Remember the current host |
 | `pass`, `newpass` | Set or change your password (private message) |
-| `!myset <setting> <value>` | Your own settings: `output`, `autologin`, `email` and those below |
+| `!myset <setting> <value>` | Your own settings: `output`, `lang`, `autologin`, `email` and those below |
 | `!myset greet <text>` | Your own line, shown when you join a channel with `+greetline`; `reset` removes it |
 | `!myset autoinvite <on\|off>` | When somebody kicks you from a channel where you have access, the bot invites you back (it needs op) |
 | `!myset noteexpire <30d\|off>` | Remove the notes that you have read when they are older than this |
@@ -475,6 +489,7 @@ Settings belong to one channel and never affect the others. Everything is off un
 | `xbanlevel`, `xbantime` | Level and duration of the bans set through X |
 | `+showhandle`, `+showid`, `+showtime`, `+showcount`, `+showurl` | Add the user, the ban's ID, its duration, the kick counter or the channel's address to kick reasons |
 | `+autoop`, `+autovoice` | Give op or voice to everybody who joins |
+| `lang` | Language of the bot on the channel: `en` (normal) or `ro`. See [Language](#language). |
 | `+greetline` | When a user with access joins, show the line they chose with `!myset greet` |
 | `+forward` | Show here the private messages that the bot receives from users without access. What starts with `!` and anything that looks like a login is left out, with at most 5 messages in 20 seconds. Owners only. |
 | `+invisible` | Leave the channel out of `!channels` (owners still see it) and out of the web statistics. Owners only. |

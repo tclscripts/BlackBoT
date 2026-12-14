@@ -15,7 +15,7 @@ from twisted.internet import reactor
 from core import channel_actions as actions
 from core import channel_modules as modules
 from core import channel_settings as settings
-from core import user_lists
+from core import lang, user_lists
 from core.channel_commands import Request
 from core.environment_config import config
 from core.log import get_logger
@@ -174,8 +174,9 @@ def _found(state, bot, channel, nick, ident, host):
     state.sent[key] = state.sent.get(key, 0) + 1
     code = "".join(random.choices(LETTERS, k=5))
     state.codes[(key, nick.lower())] = [code, address, 0]
-    bot.send_message(nick, f"Welcome to {channel}. It is protected against bots now, so you cannot write there yet. "
-                           f"Please type: /msg {bot.nickname} check {channel} {code}")
+    bot.send_message(nick, lang.tell(
+        bot, channel, f"Welcome to {channel}. It is protected against bots now, so you cannot write there yet. "
+                      f"Please type: /msg {bot.nickname} check {channel} {code}"))
 
 
 def check(bot, channel, nick, host, code):
@@ -231,5 +232,5 @@ def before(bot, command, user, params):
             and settings.get(bot, params[0], "securemode"):
         signs = [s for s, letter, _ in modules._mode_changes(params) if letter == "D"]
         if signs:
-            bot.send_message(params[0], f"Defensive mode: {'on' if signs[-1] == '+' else 'off'}")
+            bot.send_message(params[0], lang.tell(bot, params[0], f"Defensive mode: {'on' if signs[-1] == '+' else 'off'}"))
 

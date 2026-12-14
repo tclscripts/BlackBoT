@@ -5,7 +5,7 @@ that hears about the bans of another one (backchan). Also the commands turned of
 import time
 
 from core import channel_settings as settings
-from core import user_lists
+from core import lang, user_lists
 from core.ban_expiration_manager import make_ban, user_forms
 from core.channel_settings import BAN_COMMANDS
 from core.environment_config import config
@@ -70,7 +70,7 @@ def joined(bot, channel, nick, ident, host):
     for row in bot.sql.sqlite_get_active_bans_for_channel(bot.botId, main):
         ban = make_ban(row[6], row[7])
         if ban.real is None and ban.matches(text, forms, ""):
-            bot.send_notice("@" + channel, f"{nick} is banned on {main}: ban {row[1]}, {row[6]}"[:380])
+            bot.send_notice("@" + channel, lang.tell(bot, channel, f"{nick} is banned on {main}: ban {row[1]}, {row[6]}"[:380]))
             return
 
 

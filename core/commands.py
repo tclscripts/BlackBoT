@@ -1,6 +1,6 @@
 import functools
 import time
-from core import bot_commands, channel_commands, help_queue, link_commands, links, module_commands, output, user_commands, user_lists
+from core import bot_commands, channel_commands, help_queue, lang, link_commands, links, module_commands, output, user_commands, user_lists
 from core.ban_expiration_manager import split_realname
 from core.channel_settings import forget as forget_settings, get as channel_setting, parse_time
 from core.help import help_lines, man_lines, reply
@@ -29,6 +29,7 @@ def _unless_disabled(name, function):
     """The command, which does nothing where it was turned off with disable."""
     @functools.wraps(function)
     def run(bot, channel, feedback, nick, host, msg):
+        feedback = lang.speak(bot, channel, feedback, nick, host)
         if not links.refused(bot, channel, feedback, nick, host, name[4:]):
             return function(bot, channel, feedback, nick, host, msg)
     return run
@@ -616,7 +617,7 @@ def cmd_myset(self, channel, feedback, nick, host, msg):
     if not userId or not self.is_logged_in(userId, host_mask):
         return
 
-    if [p.lower() for p in parts] == [output.SETTING]:
+    if [p.lower() for p in parts] in ([output.SETTING], [lang.SETTING]):
         parts.append("show")
     if len(parts) < 2:
         self.send_message(feedback, f"⚠️ Usage: {config.char}myset <{'|'.join(v.users_settings_change)}> <value>")
@@ -643,9 +644,20 @@ def cmd_myset(self, channel, feedback, nick, host, msg):
         value = output.way(value)
         self.sql.sqlite_update_user_setting(self.botId, userId, setting, value)
         if feedback.startswith("#"):
-            feedback = output.choose(self, str(feedback), nick, host_mask)
+            feedback = lang.speak(self, channel, output.choose(self, str(feedback), nick, host_mask), nick, host)
         self.send_message(feedback, f"✅ You get my answers by {output.WAYS[value]}." if value
                           else "✅ You get my answers the normal way again.")
+        return
+
+    if setting == lang.SETTING:
+        chosen = None if value.lower() == "reset" else lang.code(value)
+        if not chosen and value.lower() != "reset":
+            self.send_message(feedback, f"Languages: {', '.join(f'{c} ({n})' for c, n in lang.NAMES.items())}, or reset.")
+            return
+        self.sql.sqlite_update_user_setting(self.botId, userId, setting, chosen)
+        feedback = lang.speak(self, channel, feedback, nick, host)
+        self.send_message(feedback, f"✅ I answer you in {lang.NAMES[chosen]}." if chosen
+                          else "✅ I answer you in the language of the channel.")
         return
 
     if setting in ("greet", "autoinvite", "noteexpire"):
@@ -2148,7 +2160,7 @@ def cmd_asn(self, channel, feedback, nick, host, msg):
         If not, assume it's a nickname.
         """
         # Is it an AS number?
-        if text.upper().startswith("AS"):
+        if re.fullmatch(r"(?i)AS\d+", text):  # not a nick such as Astrid
             return True
 
         # Is it just digits (AS number without "AS" prefix)?

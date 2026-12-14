@@ -9,7 +9,7 @@ import time
 from core import channel_actions as actions
 from core import channel_modules as modules
 from core import channel_settings as settings
-from core import user_lists
+from core import lang, user_lists
 from core.channel_commands import _build_mask, _full_mask, _too_wide, command
 from core.channel_settings import show_time
 from core.environment_config import config
@@ -336,7 +336,7 @@ def cmd_gag(request):
         if sign in (row[4] or ""):
             bot.set_mode(channel, False, letter, member[0])
     how_long = f"for {show_time(seconds)}" if seconds else "until somebody allows it again"
-    bot.send_notice(member[0], f"You cannot write on {channel} {how_long}: {reason}.")
+    bot.send_notice(member[0], lang.tell(bot, channel, f"You cannot write on {channel} {how_long}: {reason}."))
     return request.say(f"✅ {member[0]} cannot write on {channel} {how_long}.")
 
 
@@ -521,7 +521,7 @@ def cmd_note(request):
             sql.sqlite_add_note(bot.botId, user_id, sender, text)
             nick = (bot.logged_in_users.get(user_id) or {}).get("nick") if user_id in bot.logged_in_users else None
             if nick and user_id != me and any(r[1].lower() == nick.lower() for r in list(bot.channel_details)):
-                bot.send_notice(nick, f"New note from {sender}: {config.char}note inbox")
+                bot.send_notice(nick, lang.tell(bot, request.channel, f"New note from {sender}: {config.char}note inbox", user_id))
         return request.say((f"✅ Note sent to {', '.join(u[1] for u in known)}." if known else "The note was not sent.")
                            + (f" I know no user {', '.join(unknown)[:80]}." if unknown else ""))
     if what in ("inbox", "list"):

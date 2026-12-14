@@ -14,7 +14,7 @@ from difflib import SequenceMatcher
 from core import channel_actions as actions
 from core import channel_modules as modules
 from core import channel_settings as settings
-from core import user_lists
+from core import lang, user_lists
 from core.channel_commands import command
 from core.channel_settings import parse_time, show_time
 from core.environment_config import config
@@ -218,8 +218,9 @@ def cmd_purge(request):
                            f"To confirm, give the same command again in the next minute: {config.char}purge {channel} <reason>")
     logger.info(f"{channel} purged by {request.handle}")
     feedback = request.feedback
-    if str(feedback).lower() == channel.lower() and getattr(feedback, "way", "chan") == "chan":
-        feedback = request.nick  # the bot is not on that channel any more
+    if str(feedback).lower() == channel.lower() and getattr(feedback, "way", "") in ("", "chan"):
+        # the bot is not on that channel any more
+        feedback = lang.speak(bot, channel, request.nick, request.nick, request.host)
     remove_channel(bot, channel, feedback, f"Purged by {request.handle}: {request.text[:150]}")
     return None
 

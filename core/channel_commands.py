@@ -10,7 +10,7 @@ from functools import wraps
 
 from core import channel_actions as actions
 from core import channel_settings as settings
-from core import links, user_lists
+from core import lang, links, user_lists
 from core.ban_expiration_manager import make_ban, split_realname, user_forms
 from core.channel_settings import BAN_COMMANDS, PROTECTIONS, SETTINGS, show_time
 from core.environment_config import config
@@ -164,14 +164,17 @@ def cmd_set(request):
             request.say(wrong)
             return
     settings.put(request.bot, request.channel, name, value, request.handle)
-    if name == "invisible":
-        _follow_invisible(request)
+    _follow(request, name)
     request.say(f"✅ {name} on {request.channel}: {_shown(request, name)}")
 
 
-def _follow_invisible(request):
-    from core.bot_commands import made_invisible  # it needs this file itself
-    made_invisible(request.bot, request.channel, settings.get(request.bot, request.channel, "invisible"))
+def _follow(request, name):
+    """What else changes with a setting."""
+    if name == "invisible":
+        from core.bot_commands import made_invisible  # it needs this file itself
+        made_invisible(request.bot, request.channel, settings.get(request.bot, request.channel, name))
+    elif name == lang.SETTING:  # answer in the new language
+        request.feedback = lang.speak(request.bot, request.channel, request.feedback, request.nick, request.host)
 
 
 def _may_change(request, name):
@@ -202,8 +205,7 @@ def cmd_unset(request):
         request.say(f"The bot's owners do that: {config.char}link del {request.channel}")
     elif name and _may_change(request, name):
         settings.put(request.bot, request.channel, name, None)
-        if name == "invisible":
-            _follow_invisible(request)
+        _follow(request, name)
         request.say(f"✅ {name} on {request.channel} is back to normal: {_shown(request, name)}")
 
 

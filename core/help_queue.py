@@ -16,6 +16,7 @@ from twisted.internet import reactor
 from core import channel_actions as actions
 from core import channel_modules as modules
 from core import channel_settings as settings
+from core import lang
 from core.channel_commands import Request, _build_mask, _place_ban, command
 from core.channel_settings import parse_time, show_time
 from core.environment_config import config
@@ -80,10 +81,11 @@ def joined(bot, channel, nick, ident, host):
     waiting(bot, channel)  # leaves out who is gone
     line[nick.lower()] = time.time()
     if modules._calm(channel, bot, "next"):
-        bot.send_notice(nick, f"Welcome {nick}, please wait. You get voice as soon as a helper is free. Please do not write "
-                              f"to the helpers in private. You are number {len(line)} in line.")
+        bot.send_notice(nick, lang.tell(bot, channel, f"Welcome {nick}, please wait. You get voice as soon as a helper is free. Please do not write "
+                              f"to the helpers in private. You are number {len(line)} in line."))
         if bot._has_channel_op(channel):
-            bot.send_notice("@" + channel, f"{nick} needs help on {channel}, number {len(line)} in line: {config.char}next")
+            bot.send_notice("@" + channel, lang.tell(
+                bot, channel, f"{nick} needs help on {channel}, number {len(line)} in line: {config.char}next"))
 
 
 def mode_given(bot, channel, letter, nick):
@@ -159,7 +161,7 @@ def quote(bot, channel):
     if found:
         bot.sql.sqlite_set_bot_value(bot.botId, name, json.dumps([now, found[0]]))
         text = " ".join(found[1].split())
-        bot.send_message(channel, f"Quote of the day: {text}" + (f" ({found[2]})" if found[2] else ""))
+        bot.send_message(channel, lang.tell(bot, channel, "Quote of the day:") + f" {text}" + (f" ({found[2]})" if found[2] else ""))
 
 
 # ───────────────────────────── the commands ─────────────────────────────
@@ -204,8 +206,8 @@ def cmd_next(request):
     nick, since = line[0]
     mode_given(bot, channel, "v", nick)
     _voice(bot, channel, nick)
-    bot.send_notice(nick, f"{request.nick} helps you now. Please ask your question on {channel}, in one line, "
-                          "and wait for the answer.")
+    bot.send_notice(nick, lang.tell(bot, channel, f"{request.nick} helps you now. Please ask your question on {channel}, "
+                                                  "in one line, and wait for the answer."))
     return request.say(f"{nick} waited for {show_time(time.time() - since)}, please help them now. "
                        f"Still waiting: {len(line) - 1} ; when you are done: {config.char}helped {nick}")
 
@@ -226,8 +228,8 @@ def cmd_helped(request):
         return None
     served.discard(nick.lower())
     _voice(bot, channel, nick, False)
-    bot.send_notice(nick, f"You have been helped, please leave {channel} now: /part {channel}. If you have more questions, "
-                          "join again. Thank you!")
+    bot.send_notice(nick, lang.tell(bot, channel, f"You have been helped, please leave {channel} now: /part {channel}. "
+                                                  "If you have more questions, join again. Thank you!"))
     return request.say(f"✅ {nick} was helped. Still waiting: {len(waiting(bot, channel))}")
 
 

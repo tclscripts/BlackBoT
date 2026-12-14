@@ -7,6 +7,8 @@ default below is used.
 import re
 from collections import namedtuple
 
+from core import lang
+
 Setting = namedtuple("Setting", "kind default help")
 BanCommand = namedtuple("BanCommand", "reason time mask help")
 
@@ -245,6 +247,8 @@ SETTINGS.update({
     "silent": Setting("flag", False, "The messages of bt (autobroadcast) are not shown on this channel."),
     "quoteofday": Setting("flag", False, "Show now and then a quote that was added on this channel with quote add."),
     "quoteofday-showtime": Setting("time", "1d", "quoteofday: the time between two quotes."),
+    "lang": Setting("lang", "en", "The language of the bot on this channel: en or ro. It is also the one of the normal kick and "
+                                  "ban reasons. Users choose their own with myset lang."),
     "greetline": Setting("flag", False, "When a user with access joins, show the line that they chose with myset greet."),
     "forward": Setting("flag", False, "Show on this channel the private messages that the bot gets from users without access. "
                                       "Only the bot's owners set it."),
@@ -282,6 +286,7 @@ SYNTAX = {
     "rate": "!set {0} <how many>:<seconds>",
     "modes": "!set {0} <modes, such as m or mr>",
     "channel": "!set {0} <#channel>",
+    "lang": "!set {0} <en|ro>",
 }
 _NUMBERS = {"xbanlevel": (1, 500), "xbantime": (0, 336), "antilongtextmax": (30, 450), "anticaps-percent": (10, 100),
             "repetitivechars-char": (3, 200), "quitpartmsgflood-char": (20, 400), "badnick-banwait": (0, 600),
@@ -326,6 +331,9 @@ def parse_value(name, text):
         return None, "The time looks like 30m, 12h or 7d; 0 is permanent."
     if name in _PERIODS and parse_time(text) < _PERIODS[name]:
         return None, f"It must be at least {show_time(_PERIODS[name])}."
+    if kind == "lang":
+        found = lang.code(text)
+        return found, None if found else f"Languages: {', '.join(f'{c} ({n})' for c, n in lang.NAMES.items())}."
     if kind == "way":
         text = text.upper()
         if text not in ("NOTICE", "PRIVMSG"):
@@ -364,7 +372,7 @@ def _of_channel(bot, channel):
 def get(bot, channel, name):
     setting, value = SETTINGS[name], _of_channel(bot, channel).get(name)
     if value is None:
-        return setting.default
+        return lang.tell(bot, channel, setting.default) if setting.kind == "text" else setting.default
     if setting.kind == "flag":
         return value == "1"
     return int(value) if setting.kind == "number" else value
