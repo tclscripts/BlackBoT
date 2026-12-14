@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from core.environment_config import config
-from core.help import describe, reply, with_char
+from core.help import describe, reply, translator, with_char
 from core.log import get_logger
 
 logger = get_logger("plugin_manager")
@@ -82,6 +82,14 @@ class PluginCommand:
 # Plugin Base Class
 # =============================================================================
 
+def _logged_in(bot, nick, host):
+    """The id of the user who gives a command, when they are logged in."""
+    lhost = bot.get_hostname(nick, host, 0)
+    info = bot.sql.sqlite_handle(bot.botId, nick, lhost)
+    user_id = info[0] if info else bot.get_logged_in_user_by_host(lhost)
+    return user_id if user_id and bot.is_logged_in(user_id, lhost) else None
+
+
 class PluginBase:
     """
     Clasă de bază pentru plugin-uri.
@@ -115,8 +123,7 @@ class PluginBase:
     # -------------------------
 
     def resolve_user_id(self, nick: str, host: str) -> Optional[int]:
-        info = self.bot.sql.sqlite_handle(self.bot.botId, nick, host)
-        return info[0] if info else None
+        return _logged_in(self.bot, nick, host)
 
     def has_access(self, channel: str, nick: str, host: str, required_flags: str) -> bool:
         """
@@ -397,16 +404,17 @@ class PluginManager:
             if not has_any_access(cmd.flags):
                 return
 
-        reply(bot, feedback, nick, self.command_help_lines(cmd, has_any_access))
+        tr = translator(getattr(feedback, "lang", None) or "en")
+        reply(bot, feedback, nick, self.command_help_lines(cmd, has_any_access, tr), translated=True)
 
-    def command_help_lines(self, cmd, may_use):
+    def command_help_lines(self, cmd, may_use, tr=str):
         """Help of a command, without the lines that end in (FLAGS) the user does not have."""
         shown = []
         for line in cmd.description.splitlines():
             flags = re.search(r"\(([NnmMAOVPB]+)\)", line)
             if not flags or may_use(flags.group(1)):
                 shown.append(line)
-        return [with_char(line, self.commands) for line in describe(config.char + cmd.name, "\n".join(shown))]
+        return [with_char(line, self.commands) for line in describe(config.char + cmd.name, "\n".join(shown), tr)]
 
     # -------------------------------------------------------------------------
     # Hook dispatch
@@ -730,11 +738,9 @@ def handle_plugin_command(bot, channel, feedback, nick, host, command, message):
             plugin_cmd.function(bot, channel, feedback, nick, host, message)
             return True
 
-        info = bot.sql.sqlite_handle(bot.botId, nick, host)
-        if not info:
+        user_id = _logged_in(bot, nick, host)
+        if not user_id:
             return True  # silent deny
-
-        user_id = info[0]
 
         ok = False
         for f in (flags or ""):

@@ -201,8 +201,13 @@ class Plugin(PluginBase):
             bot.send_message(feedback, f"Usage: {config.char}seen <nick|pattern|ident@host> | {config.char}seen stats [#channel]")
             return
 
+        about = args[1] if sub == "stats" and len(args) > 1 else channel
+        if about.startswith("#") and not self._may_ask(about, nick, host):
+            bot.send_message(feedback, f"❌ Only who is on {about} asks about it.")
+            return
+
         if sub == "stats":
-            ch = args[1] if len(args) > 1 else channel
+            ch = about
             return self._cmd_stats(bot, feedback, ch)
 
         pattern = (msg or "").strip()
@@ -213,6 +218,12 @@ class Plugin(PluginBase):
         out_lines = self._lookup_seen(pattern, channel_hint=channel)
         for line in out_lines:
             bot.send_message(feedback, line)
+
+    def _may_ask(self, channel: str, nick: str, host: str) -> bool:
+        """Who was on a channel is told only to those who are on it or have access there."""
+        here = any(row[0].lower() == channel.lower() and (row[1] or "").lower() == nick.lower()
+                   for row in list(self.bot.channel_details))
+        return here or self.has_access(channel, nick, host, "NnmMAOV")
 
     def _cmd_stats(self, bot, feedback, channel: str):
         try:

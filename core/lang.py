@@ -11,14 +11,14 @@ next value as it was, {t} the next value translated too; {2} and {2t} name one b
 import re
 from functools import lru_cache
 
-from core import lang_ro
+from core import help_ro, lang_ro
 from core.log import get_logger
 from core.output import Output
 
 logger = get_logger("lang")
 SETTING = "lang"
 NAMES = {"en": "English", "ro": "romana"}
-_TEXTS = {"ro": lang_ro}  # modules, so that a rehash of one of them counts
+_TEXTS = {"ro": lang_ro, "ro.help": help_ro}  # modules, so that a rehash of one of them counts
 _used = {}  # language -> the texts that the caches below were made of
 
 _VALUES = {"": "(.*?)", "c": r"([#&][^\s,:]*)", "w": r"(\S+)", "n": r"(\d+)"}

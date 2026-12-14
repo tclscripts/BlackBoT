@@ -146,12 +146,12 @@ command_definitions = [
                     'Notes:\n- output is how you get my answers to commands on a channel: by notice, on the channel '
                     'or in private. Only for you.\n- greet is a line that I show when you join a channel with +greetline; reset removes it.\n'
                     '- lang is the language of my answers, on any channel; reset uses the one of the channel.\n'
-                    '- autoinvite: when somebody kicks you from a channel where you have access, I invite you back.\n'
+                    '- botlink, botlink_ip and botlink_port are for the bot\'s owners.\n- autoinvite: when somebody kicks you from a channel where you have access, I invite you back.\n'
                     '- noteexpire: notes that you have read are removed when they are older than this.\n- Some settings may require re-authentication.',
      'flags': '-', 'id': '28'},
 
     {'name': 'update',
-     'description': 'Alias/variant of update.\nUsage: !update check | !update start\nNotes: Same behavior as the other update entry (ID 26).',
+     'description': 'Check for a new release or start the updater.\nUsage: !update check | !update start\nNotes: check = compare local vs remote version; start = download+merge and restart.',
      'flags': 'N', 'id': '29'},
 
     {'name': 'status',
@@ -176,7 +176,7 @@ command_definitions = [
                 '  !ban ^.*@.*\\.evil\\.com$ -regex   → regex ban on host\n'
                 'Notes:\n'
                 '- Stores who set the ban, when, duration, reason, sticky flag.\n'
-                '- Local ban: run in a channel; Global ban: run in PM or pass -g (if supported by your cmd).\n'
+                '- Local ban: run in a channel; Global ban: run in PM or pass -g; only for the bot\'s owners and masters.\n'
                 '- Sticky bans are re-applied on join and can be periodically enforced.\n'
                 '- Regex requires -regex; wildcard masks support * and ?.\n'
                 '- Realname matching supported when mask includes :realname (e.g., *!*@*:John Doe).',
@@ -186,7 +186,7 @@ command_definitions = [
             "DCC chat utilities.\n"
             f"Usage: {config.char}chat [open|list|close]\n"
             f"• {config.char}chat — open a DCC chat to you (alias: {config.char}chat open)\n"
-            f"• {config.char}chat list — list active DCC sessions\n"
+            f"• {config.char}chat list — list active DCC sessions (owners)\n"
             f"• {config.char}chat close — close your own DCC session"
         ), 'flags': 'NnMmA', 'id': '34'},
 {
@@ -287,7 +287,7 @@ _CHANNEL = 'Notes: In private, or for another channel, write the channel first: 
 _UNBAN = ('Remove bans by nick, mask or ID. Wildcards work too.\nUsage: !{0} <nick|mask|ID> [global]\n'
           'Examples:\n  !{0} badguy : every ban that covers this user\n  !{0} *!*@bad.example\n  !{0} 40 : the ban with this ID\n'
           'Notes:\n- Bans set on the channel by somebody else are removed too when the mask matches.\n'
-          '- Global bans are removed only by owners.')
+          '- Global bans are removed only by the bot\'s owners and masters.')
 
 _add(40, 'unban', 'NnmMAO', _UNBAN.format('unban'))
 _add(50, 'ub', 'NnmMAO', _UNBAN.format('ub'))
@@ -326,7 +326,7 @@ for _number, (_name, _ban) in enumerate(BAN_COMMANDS.items(), 70):
          + f"Normally: for {_ban.time if _ban.time != '0' else 'ever'}, mask type {_ban.mask}, reason \"{_ban.reason}\"\n"
          'Notes:\n- The time looks like 30m, 12h, 7d; 0 is permanent.\n'
          '- Users who have access on the bot are not banned, nor masks that cover them or most of the channel.\n'
-         '- With global the ban works on all channels; only for owners.')
+         '- With global the ban works on all channels; only for the bot\'s owners and masters.')
 _TIME = 'A time looks like 30m, 12h or 7d; 0 is until you remove it.'
 _add(83, 'addhost', 'NnmMA', 'Add a host to a user. Who comes from it is logged in without a password.\n'
      'Usage: !addhost <user> <mask|nick>\nExamples:\n  !addhost john *!john@host.isp.net\n  !addhost john nick\n'
@@ -343,7 +343,7 @@ for _number, _name in ((87, 'unsuspend'), (98, 'us')):
 _add(82, 'auto', 'NnmMAOV', 'Give op or voice to a user each time they join.\n'
      'Usage: !auto <+o|-o|+v|-v> [user] [global] | !auto list\nExamples:\n  !auto +o : yourself\n  !auto +v john\n'
      'Notes: For others you need the level admin. For everybody who joins: !set +autoop or +autovoice.')
-_add(88, 'ignore', 'NnmM', 'Do not listen to the commands of somebody, on any channel.\n'
+_add(88, 'ignore', 'Nnm', 'Do not listen to the commands of somebody, on any channel.\n'
      'Usage: !ignore <add|del|list> [mask|nick|ID] [time] [reason]\nExamples:\n  !ignore add nick\n'
      '  !ignore add *!*@host 1d Flood\n  !ignore del 12\nNotes: Normally for 6 hours. Protections still watch them. ' + _TIME)
 _add(89, 'exempt', 'NnmM', 'Users that are never banned by the stored bans, the ban commands or the protections.\n'

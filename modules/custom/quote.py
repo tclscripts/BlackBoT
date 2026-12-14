@@ -41,6 +41,7 @@ PLUGIN_INFO = {
 
 ACCESS = {
     # delete: BossOwner/Owner/Manager (OR semantics)
+    # a manager of one channel deletes only the quotes added on that channel
     "del": "NnmM",
     # if you ever want to restrict others, add here:
     # "add": "mM",
@@ -181,7 +182,7 @@ class Plugin(PluginBase):
                 bot.send_message(feedback, "Usage: .quote del <id>")
                 return
 
-            return self._quote_del(bot, feedback, int(args[1]))
+            return self._quote_del(bot, channel, feedback, int(args[1]), self._has_any_access("", nick, host, "Nnm"))
 
         # stats
         if sub in ("stats", "stat", "info"):
@@ -231,11 +232,14 @@ class Plugin(PluginBase):
         except Exception as e:
             bot.send_message(feedback, f"❌ Error adding quote: {e}")
 
-    def _quote_del(self, bot, feedback, quote_id: int):
+    def _quote_del(self, bot, channel, feedback, quote_id: int, everywhere: bool):
         try:
-            row = self.sql.sqlite_select("SELECT id FROM QUOTES WHERE id = ?", (quote_id,))
+            row = self.sql.sqlite_select("SELECT channel FROM QUOTES WHERE id = ?", (quote_id,))
             if not row:
                 bot.send_message(feedback, "❌ Quote not found")
+                return
+            if not everywhere and (row[0][0] or "").lower() != channel.lower():
+                bot.send_message(feedback, f"❌ Quote #{quote_id} was not added on {channel}")
                 return
 
             self.sql.sqlite3_update("DELETE FROM QUOTES WHERE id = ?", (quote_id,))

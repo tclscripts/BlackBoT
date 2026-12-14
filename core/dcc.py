@@ -333,12 +333,18 @@ class DCCManager:
         try:
             lhost = self.bot.get_hostname(nick, hostmask, 0)
             uid = self.bot.get_logged_in_user_by_host(lhost)
-            ok = bool(uid)
+            # the same levels as the command "chat", on any channel
+            ok = bool(uid) and any(self.bot.check_access(c, uid, "NnmMA") for c in [*(self.bot.channels or []), ""])
             logger.debug(f"[auth] {nick!r} host={lhost} uid={uid} -> {ok}")
             return ok
         except Exception as e:
             logger.warning(f"[auth] error for nick={nick!r}: {e}")
             return False
+
+    def _is_owner(self, nick: str, hostmask: str) -> bool:
+        """The log tells about the whole bot, so only its owners get it."""
+        uid = self.bot.get_logged_in_user_by_host(self.bot.get_hostname(nick, hostmask, 0))
+        return bool(uid) and self.bot.sql.sqlite_has_access_flags(self.bot.botId, uid, "Nn")
 
     # ---------- outward offer ----------
     def offer_chat(self, nick: str, *, feedback: str):
@@ -462,7 +468,7 @@ class DCCManager:
                     continue
 
                 # Skip dacă explicit disabled
-                if session.meta.get('log_streaming') == '0':
+                if session.meta.get('log_streaming') != '1':
                     continue
 
                 # Trimite log-ul
@@ -530,7 +536,9 @@ class DCCManager:
         if sdata.meta.get("botlink") != "1":
             try:
                 # Enable log streaming by default
-                sdata.meta['log_streaming'] = '1'
+                sdata.meta['log_streaming'] = '1' if self._is_owner(nick, hm) else '0'
+                if sdata.meta['log_streaming'] == '0':
+                    return
                 proto.send_text("ℹ️ Log streaming enabled for this session.")
 
                 # Send buffered logs (last 10 lines)
@@ -1099,7 +1107,7 @@ def broadcast_log_to_dcc(message: str):
             for session in list(manager.sessions.values()):
                 if not session.transport:
                     continue
-                if session.meta.get("botlink") == "1":
+                if session.meta.get("botlink") == "1" or session.meta.get("log_streaming") != "1":
                     continue
                 try:
                     payload = (message + "\r\n").encode('utf-8', errors='replace')

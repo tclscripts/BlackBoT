@@ -87,7 +87,8 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
             }
 
     # --- 2. Permission Check ---
-    if not self.check_command_access(channel, nick, host, '33', feedback):
+    access = self.check_command_access(channel, nick, host, '33', feedback)
+    if not access:
         return
 
     if not msg:
@@ -159,15 +160,9 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
 
     store_channel = None if is_global or not (channel and channel.startswith('#')) else channel
 
-    if is_global:
-        userId = self.get_logged_in_user_by_host(self.get_hostname(nick, host, 0))
-        if not userId:
-            self.send_message(feedback, "❌ Authenticate first for global bans.")
-            return
-        issuer_flag = self.sql.sqlite_get_max_flag(self.botId, userId)
-        if issuer_flag not in ("N", "n", "m"):
-            self.send_message(feedback, "❌ Insufficient access for global bans.")
-            return
+    if store_channel is None and not self.sql.sqlite_has_access_flags(self.botId, access["userId"], "Nnm"):
+        self.send_message(feedback, "❌ Only the bot's owners and masters set global bans.")
+        return
 
     # --- 4. Finalize Ban Logic ---
     def _finalize_ban(ban_mask: str, is_regex_local: bool):
@@ -311,11 +306,13 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
 
 
 def cmd_help(self, channel, feedback, nick, host, msg):
-    reply(self, feedback, nick, help_lines(self, channel, nick, host, msg or ""))
+    code = getattr(feedback, "lang", None) or "en"
+    reply(self, feedback, nick, help_lines(self, channel, nick, host, msg or "", code), translated=True)
 
 
 def cmd_man(self, channel, feedback, nick, host, msg):
-    reply(self, feedback, nick, man_lines(self, channel, nick, host, msg or ""))
+    code = getattr(feedback, "lang", None) or "en"
+    reply(self, feedback, nick, man_lines(self, channel, nick, host, msg or "", code), translated=True)
 
 
 def cmd_status(self, channel, feedback, nick, host, msg):
@@ -624,6 +621,10 @@ def cmd_myset(self, channel, feedback, nick, host, msg):
         return
 
     setting, value = parts[0].lower(), parts[1].strip()
+
+    if setting.startswith("botlink") and not self.sql.sqlite_has_access_flags(self.botId, userId, "Nn"):
+        self.send_message(feedback, "❌ Only the bot's owners link bots.")  # the bot connects to the address by itself
+        return
 
     if setting not in v.users_settings_change:
         self.send_message(feedback, f"❌ Invalid setting. Allowed: {', '.join(v.users_settings_change)}")
@@ -1109,7 +1110,7 @@ def cmd_jump(self, channel, feedback, nick, host, msg):  # jump command
 
 
 def cmd_hello(self, channel, feedback, nick, host, msg):
-    if not self.unbind_hello:
+    if not self.unbind_hello and not self.sql.sqlite_isBossOwner(self.botId):  # only until the bot has an owner
         sql_instance = self.sql
         userId = sql_instance.sqlite_add_user(self.botId, nick, '')
         accessId = sql_instance.sqlite_get_access_id('N')
@@ -1168,7 +1169,8 @@ def cmd_restart(self, channel, feedback, nick, host, msg):
 
 def cmd_cycle(self, channel, feedback, nick, host, msg):
     if channel.lower() == self.nickname.lower():
-        self.send_message(feedback, f"⚠️ Usage: {config.char}cycle <#channel>")
+        if self.get_logged_in_user_by_host(self.get_hostname(nick, host, 0)):
+            self.send_message(feedback, f"⚠️ Usage: {config.char}cycle <#channel>")
         return
     result = self.check_command_access(channel, nick, host, '9', feedback)
     if not result:
@@ -1494,7 +1496,8 @@ def cmd_del(self, channel, feedback, nick, host, msg):
 def cmd_info(self, channel, feedback, nick, host, msg):
     global thost_mask
     if channel.lower() == self.nickname.lower():
-        self.send_message(feedback, f"⚠️ Usage: {config.char}info <#channel|user>")
+        if self.get_logged_in_user_by_host(self.get_hostname(nick, host, 0)):
+            self.send_message(feedback, f"⚠️ Usage: {config.char}info <#channel|user>")
         return
     arg = msg.strip()
 
@@ -1576,12 +1579,16 @@ def cmd_info(self, channel, feedback, nick, host, msg):
     # --- END NEW ---
 
     host_list = ', '.join(hosts) if hosts else "None"
+    settings_str = '\n'.join([f"➤ {k}: {v}" for k, v in (user_settings or {}).items()]) if user_settings else "None"
+    if not (userId == requester_id or self.sql.sqlite_has_access_flags(self.botId, requester_id, "Nn")
+            or self.sql.sqlite_user_accesses(self.botId, userId) and user_lists.above(self, requester_id, userId)):
+        # the same account counts on the other channels too
+        host_list, settings_str = "only for a higher level", "only for a higher level"
     last_login = max((ts for _, _, ts in logins), default=None)
     last_login_str = last_login if last_login else "Never"
     global_str = f"{global_flag}" if global_flag else "N/A"
     local_str = f"{local_flag}" if local_flag else "N/A"
 
-    settings_str = '\n'.join([f"➤ {k}: {v}" for k, v in (user_settings or {}).items()]) if user_settings else "None"
 
     added_by, last_modified_by = self.sql.sqlite_get_user_audit(self.botId, userId)
     for _, where, who, _, why, _ in self.sql.sqlite_suspended(self.botId, userId, channel):
@@ -1607,7 +1614,8 @@ def cmd_chat(self, channel, feedback, nick, host, msg):
     !chat close      -> close the caller's own DCC session (if any)
     """
     # use the same access flag you already used for chat (ex: '90')
-    if not self.check_command_access(channel, nick, host, '34', feedback):
+    access = self.check_command_access(channel, nick, host, '34', feedback)
+    if not access:
         return
 
     sub = (msg or "").strip().split()
@@ -1628,6 +1636,9 @@ def cmd_chat(self, channel, feedback, nick, host, msg):
 
     # --- LIST ---
     if subcmd in ("list", "ls"):
+        if not self.sql.sqlite_has_access_flags(self.botId, access["userId"], "Nn"):
+            self.send_message(feedback, "❌ Only the bot's owners see the sessions of everybody.")
+            return
         items = self.dcc.list_sessions()
         if not items:
             self.send_message(feedback, "(no DCC sessions)")

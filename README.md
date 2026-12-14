@@ -251,9 +251,9 @@ The bot answers in English or Romanian. Each user can choose a language, and eac
 !set lang ro             the channel: answers, messages of the bot, normal kick and ban reasons
 ```
 
-A user's own choice comes first, then the channel's, then English. Reasons and messages that you wrote yourself are never translated. `!help`, `!man`, the technical reports (`!status`, `!dns`, `!asn`, `!user`) and the plugins are in English for now.
+A user's own choice comes first, then the channel's, then English. Reasons and messages that you wrote yourself are never translated. `!help` and `!man` follow the same choice; the commands themselves are written the same way in every language. The technical reports (`!status`, `!dns`, `!asn`, `!user`) and the answers of the plugins are in English.
 
-To add a language, copy `core/lang_ro.py`, translate the texts on the right, and list the new file in `core/lang.py`.
+To add a language, copy `core/lang_ro.py` (answers) and `core/help_ro.py` (help and manual), translate the texts on the right, and list the new files in `core/lang.py`.
 
 ## Access levels
 
@@ -271,7 +271,9 @@ To add a language, copy `core/lang_ro.py`, translate the texts on the right, and
 
 `!help` shows each user only what they can use: the commands of their level, without those turned off on the channel. Each level includes the commands of the levels below it, with a few exceptions shown by `!man <command>`.
 
-A master has every command of the channels, on all of them, and can add or remove channels. The commands that concern the bot itself stay with the owners: `!nick`, `!away`, `!restart`, `!die`, `!jump`, `!rehash`, `!broadcast`, `!bt`, `!cp`, `!link`, plugins and global bans.
+A master has every command of the channels, on all of them, and can add or remove channels. The commands that concern the bot itself stay with the owners: `!nick`, `!away`, `!restart`, `!die`, `!jump`, `!rehash`, `!broadcast`, `!bt`, `!cp`, `!link`, `!botlink` and plugins.
+
+What counts on all channels is only for owners and masters: the word `global`, bans given in private without a channel, and `!ignore`. Access on one channel never gives rights on another one. `!hello` works for anybody until the bot has an owner, and never again after that.
 
 Users with access cannot be kicked or banned by the moderation commands or by the protections.
 
@@ -331,7 +333,7 @@ Examples:
 !ub 42
 ```
 
-Global bans are reserved for the bot's owners. Masks that cover a user with access, or most of the channel, are refused.
+Global bans are reserved for the bot's owners and masters. Masks that cover a user with access, or most of the channel, are refused.
 
 ### Settings and protections – manager and above
 
@@ -404,14 +406,14 @@ They are described in [Several channels](#several-channels).
 | `!delacc <nick> ...` | Take their access on the channel |
 | `!del <user>` | Delete a user |
 | `!userlist [global]` | List the users with access (op and above) |
-| `!info <nick\|#channel>` | Show a user, with their hosts, or a channel |
+| `!info <nick\|#channel>` | Show a user or a channel. The hosts and settings of a user are shown only to those with a higher level |
 | `!addhost <user> <mask\|nick>` | Add a host; whoever comes from it is logged in without a password |
 | `!delhost <user> [mask\|number]` | Remove a host, or list them |
 | `!chuser <user> <new name>` | Rename a user (manager and above) |
 | `!suspend <user> [time] [reason]`, `!suspend list` | Suspend a user's access, normally for 2 days |
 | `!unsuspend <user>`, `!us <user>` | Give a suspended user their access back |
 | `!auto <+o\|-o\|+v\|-v> [user]`, `!auto list` | Op or voice each time a user joins; everybody with access may set their own |
-| `!ignore <add\|del\|list> [mask\|nick\|ID] [time] [reason]` | Do not listen to somebody's commands (manager and above) |
+| `!ignore <add\|del\|list> [mask\|nick\|ID] [time] [reason]` | Do not listen to somebody's commands, on any channel (masters and owners) |
 | `!exempt <add\|del\|list> [mask\|nick\|ID] [time] [global] [reason]` | Users that bans and protections leave alone (manager and above) |
 
 You can only change users whose level is below your own.
@@ -473,7 +475,7 @@ With `-type 1` only users with access may vote. `!set +votegreet` tells users wh
 | `!status`, `!uptime` | Resource usage and uptime (masters too) |
 | `!update check`, `!update start` | Check for a new version, or install it |
 | `!listplugins`, `!plugininfo`, `!loadplugin`, `!unloadplugin`, `!reloadplugin` | Manage plugins |
-| `!chat`, `!botlink` | DCC chat and links between bots |
+| `!chat`, `!botlink` | DCC chat and links between bots. `!chat` also works for channel admins; only owners receive the log of the bot there and see the other sessions |
 
 ### Tools – everybody
 

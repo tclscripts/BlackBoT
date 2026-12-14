@@ -541,8 +541,8 @@ def _ban_command(name):
         rest = rest[1:] if seconds is not None else rest
         everywhere = bool(rest) and rest[0].lower() in ("global", "-g")
         rest = rest[1:] if everywhere else rest
-        if everywhere and not request.is_owner():
-            request.say("Only the bot's owners set global bans.")
+        if everywhere and not request.is_global():
+            request.say("Only the bot's owners and masters set global bans.")
             return
         channel = request.channel
         if not everywhere and not channel:
@@ -706,7 +706,7 @@ def cmd_ub(request):
     def remove(rows):
         local = [r for r in rows if r[0] == "LOCAL"]
         everywhere = [r for r in rows if r[0] == "GLOBAL"]
-        refused = everywhere and not request.is_owner()
+        refused = everywhere and not request.is_global()
         if refused:
             everywhere = []
         for row in local + everywhere:
@@ -726,7 +726,7 @@ def cmd_ub(request):
                     done += 1
         request.say(f"✅ Removed {done} ban(s) for {target}." if done else f"No ban found for {target}.")
         if refused:
-            request.say("A global ban matches too; only the bot's owners remove those.")
+            request.say("A global ban matches too; only the bot's owners and masters remove those.")
     _search(request, target, only_global, remove)
 
 

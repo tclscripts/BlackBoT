@@ -47,8 +47,8 @@ PLUGIN_INFO = {
 # ---------------------------------------------------------------------------
 
 ACCESS = {
-    # api key management: BossOwner/Owner/Manager (OR semantics)
-    "apikey": "Nnm",
+    # the key is in the settings file of the bot: BossOwner/Owner (OR semantics)
+    "apikey": "Nn",
 }
 
 # ---------------------------------------------------------------------------

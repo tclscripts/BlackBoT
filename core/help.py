@@ -6,6 +6,7 @@ import re
 
 from core import Variables as v
 from core import channel_settings as settings
+from core import lang
 from core.commands_map import command_groups
 from core.environment_config import config
 from core.output import Output
@@ -19,7 +20,9 @@ def bold(text):
     return f"\x02{text}\x02"
 
 
-def reply(bot, feedback, nick, lines):
+def reply(bot, feedback, nick, lines, translated=False):
+    if translated:
+        feedback = Output(str(feedback), nick, getattr(feedback, "way", ""))  # without a language
     for line in lines:
         if getattr(feedback, "way", ""):  # not isinstance: a rehash that loads output.py again makes a new class
             feedback.send(bot, line)
@@ -62,10 +65,27 @@ def usage(name, description):
     return text if text.startswith(config.char + name) else config.char + name
 
 
-def describe(title, description):
+def translator(code):
+    """Translates the texts of the help and of the manual; the syntax of the commands is the same in all languages."""
+    return lambda text: lang.translate(f"{code}.help", text)
+
+
+def _line_in(tr, line):
+    """A line of a description, whose section ("Notes: ...") keeps its English name here."""
+    line = " ".join(line.split())
+    header = _HEADER.match(line)
+    if header:
+        name, text = header.groups()
+        return line if name == "Usage" else f"{name}: {tr(text)}" if tr(text) != text else tr(line)
+    text = line.lstrip("-• ")
+    return line[:len(line) - len(text)] + tr(text)
+
+
+def describe(title, description, tr=str):
     """A description on a few lines: one for each section (Usage, Examples, Notes ...)."""
     sections = [("", [])]
     for line in (description or "No description.").splitlines():
+        line = _line_in(tr, line)
         line = " ".join(line.split())
         header = _HEADER.match(line)  # not in a line of a list
         line = line.lstrip("-• ")
@@ -76,7 +96,7 @@ def describe(title, description):
             sections[-1][1].append(line)
     out = wrap(sections[0][1], f"{bold(title)} - ")
     for name, items in sections[1:]:
-        out += wrap(items, f"{bold(name)}: ")
+        out += wrap(items, f"{bold(tr(name))}: ")
     return out
 
 
@@ -89,8 +109,8 @@ def syntax_of(bot, name):
 # commands that do something only while the setting is on -> who sees them also before, to turn it on
 _NEEDS = {"next": ("next", "NnmM"), "helped": ("next", "NnmM"), "skip": ("next", "NnmM"), "noidle": ("next", "NnmM"),
           "vote": ("vote", "NnmMA"), "voiceme": ("voiceme", "NnmMA"), "check": ("securemode", "NnmM")}
-# with the word "global" only for these levels; the other commands that know it are for owners
-_GLOBAL = {"exempt": "Nnm", "disable": "Nnm", "enable": "Nnm", "badchan": "Nnm"}
+# the word "global" is for owners and masters; here only for owners
+_GLOBAL = {"userlist": "Nn"}
 _LEVELS = {"voice": "V", "op": "O", "admin": "A", "manager": "M", "master": "m", "owner": "n"}
 
 
@@ -149,7 +169,7 @@ class _Asker:
 
     def fit(self, name, text):
         """The syntax without the options that are for higher levels."""
-        if not self.has(_GLOBAL.get(name, "Nn")):
+        if not self.has(_GLOBAL.get(name, "Nnm")):
             text = re.sub(r" ?\[global\]", "", text)
         if name == "add":
             ranks = "VOAMmnN"
@@ -184,8 +204,9 @@ def _plugin_commands(pm, asker, plugin=None):
     return sorted(out, key=str.lower)
 
 
-def help_lines(bot, channel, nick, host, question):
+def help_lines(bot, channel, nick, host, question, code="en"):
     asker = _Asker(bot, channel, nick, host)
+    tr = translator(code)
     char, pm = config.char, getattr(bot, "plugin_manager", None)
     allowed = {c["name"]: c for c in bot.commands or [] if asker.sees(c)}
     commands = {name: c for name, c in allowed.items() if asker.can_use_now(c)}
@@ -193,7 +214,7 @@ def help_lines(bot, channel, nick, host, question):
     question = question.strip().lower()
     word = question.removeprefix(char)
     if word in settings.SETTINGS and (word in settings.PROTECTIONS or word not in allowed):
-        return man_lines(bot, channel, nick, host, word)
+        return man_lines(bot, channel, nick, host, word, code)
 
     groups = {name: [c for c in members if c in commands] for name, members in command_groups.items()}
     grouped = {c for members in command_groups.values() for c in members}
@@ -202,11 +223,11 @@ def help_lines(bot, channel, nick, host, question):
 
     if not question:
         topics = list(groups) + (["modules"] if pm and _plugin_commands(pm, asker) else [])
-        who = f"your access: {bold(asker.level or 'none')}"
+        who = f"{tr('your access')}: {bold(tr(asker.level or 'none'))}"
         if asker.level and not asker.logged_in:
-            who += f", but you are not logged in (/msg {bot.nickname} auth <username> <password>)"
+            who += f", {tr('but you are not logged in')} (/msg {bot.nickname} auth <username> <password>)"
         return ([f"{bold(bot.nickname)} - {who}"]
-                + wrap([bold(f"{char}help {t}") for t in topics] + [f"one command: {char}help <command>", f"its manual: {char}man <command>"]))
+                + wrap([bold(f"{char}help {t}") for t in topics] + [f"{tr('one command')}: {char}help <{tr('command')}>", f"{tr('its manual')}: {char}man <{tr('command')}>"]))
 
     if word in groups:
         alike = {}  # commands with the same syntax are shown together
@@ -214,9 +235,9 @@ def help_lines(bot, channel, nick, host, question):
             text = asker.fit(name, with_char(usage(name, commands[name]["description"]), commands))
             alike.setdefault(text.removeprefix(char + name).strip(), []).append(bold(char + name))
         shown = [f"{', '.join(names)} {syntax}".strip() for syntax, names in alike.items()]
-        lines = wrap(shown, "Account (in private, not on a channel): " if word == "account" else f"{word.capitalize()}: ")
+        lines = wrap(shown, tr("Account (in private, not on a channel)" if word == "account" else word.capitalize()) + ": ")
         if word == "protections":
-            lines.append(f"These are word lists. All protections: {bold(char + 'man protections')}")
+            lines.append(f"{tr('These are word lists. All protections')}: {bold(char + 'man protections')}")
         return lines
 
     if word in ("public", "pub", "local", "global", "glob"):
@@ -226,34 +247,35 @@ def help_lines(bot, channel, nick, host, question):
             own = asker.locally if word == "local" else asker.globally
             return bool(set(flags) & own)
         names = sorted(char + n for n, c in commands.items() if fits((c["flags"] or "").strip()))
-        return wrap(names, f"{word.capitalize()}: ") or [f"You have no {word} commands."]
+        return wrap(names, f"{word.capitalize()}: ") or [tr(f"You have no {word} commands.")]
 
     if word in ("modules", "plugins", "mods") and pm:
-        return wrap(_plugin_commands(pm, asker), "Modules: ") or ["There are no module commands for you."]
+        return wrap(_plugin_commands(pm, asker), tr("Modules") + ": ") or [tr("There are no module commands for you.")]
 
     plugin = word.removeprefix("module ").strip()
     command = None if word.startswith("module ") else pm and pm.get_command(pm.resolve_command_name(word))
     if command:
         if not asker.may_use(command.flags):
-            return [f"You have no access to {char}{word}."]
-        return pm.command_help_lines(command, asker.may_use)
+            return [tr(f"You have no access to {char}{word}.")]
+        return pm.command_help_lines(command, asker.may_use, tr)
     if word in allowed:
-        short = allowed[word]["description"].split("\n")[0]
+        short = _line_in(tr, allowed[word]["description"].split("\n")[0])
         if asker.is_off(word):
-            return [f"{bold(char + word)} is turned off on {asker.channel}."]
+            return [f"{bold(char + word)} {tr(f'is turned off on {asker.channel}.')}"]
         return [f"{bold(char + word)} - {short}",
-                f"{bold('Usage')}: {asker.fit(word, with_char(usage(word, allowed[word]['description']), allowed))} ; "
-                f"the manual: {bold(char + 'man ' + word)}"]
+                f"{bold(tr('Usage'))}: {asker.fit(word, with_char(usage(word, allowed[word]['description']), allowed))} ; "
+                f"{tr('the manual')}: {bold(char + 'man ' + word)}"]
     if any(c["name"] == word for c in bot.commands or []):
-        return [f"You have no access to {char}{word}."]
+        return [tr(f"You have no access to {char}{word}.")]
     if plugin in plugin_names:
         return (wrap(_plugin_commands(pm, asker, plugin), f"{plugin}: ")
-                or [f"You have no access to the commands of {plugin}."])
-    return [f"There is no command or topic \"{question[:50]}\". Try {char}help"]
+                or [tr(f"You have no access to the commands of {plugin}.")])
+    return [tr(f"There is no command or topic \"{question[:50]}\". Try {char}help")]
 
 
-def man_lines(bot, channel, nick, host, question):
+def man_lines(bot, channel, nick, host, question, code="en"):
     """The manual page of a command or of a channel setting."""
+    tr = translator(code)
     asker = _Asker(bot, channel, nick, host)
     char = config.char
     word = question.strip().lower().lstrip("+-").removeprefix(char)
@@ -266,54 +288,54 @@ def man_lines(bot, channel, nick, host, question):
 
     def now(name):
         value = settings.get(bot, on_channel, name)
-        return ("on" if value else "off") if isinstance(value, bool) else str(value) or usual(name)
+        return tr("on" if value else "off") if isinstance(value, bool) else str(value) or usual(name)
 
     if not word:
-        return [f"Usage: {char}man <command|setting> ; commands: {char}help ; settings: {char}set"]
+        return [f"{tr('Usage')}: {char}man <command|setting> ; {tr('commands')}: {char}help ; {tr('settings')}: {char}set"]
     if word in ("protections", "protection"):
         active = [n for n in settings.PROTECTIONS if on_channel and settings.get(bot, on_channel, n)]
-        lines = wrap([f"{bold(n)} {p.help.split('.')[0]}" for n, p in settings.PROTECTIONS.items()])
-        lines += wrap([f"{char}set +antipub turns one on", f"{char}man antipub explains it",
-                       "users with access are never punished"], f"{bold('Usage')}: ")
-        return lines + (wrap([", ".join(active) or "none"], f"{bold('On now on ' + on_channel)}: ") if on_channel else [])
+        lines = wrap([f"{bold(n)} {tr(p.help).split('.')[0]}" for n, p in settings.PROTECTIONS.items()])
+        lines += wrap([f"{char}set +antipub {tr('turns one on')}", f"{char}man antipub {tr('explains it')}",
+                       tr("users with access are never punished")], f"{bold(tr('Usage'))}: ")
+        return lines + (wrap([", ".join(active) or tr("nothing")], f"{bold(tr('On now on ' + on_channel))}: ") if on_channel else [])
     if word in settings.PROTECTIONS:
         protection = settings.PROTECTIONS[word]
-        lines = wrap([settings.SETTINGS[word].help], f"{bold(word)} - ")
+        lines = wrap([tr(settings.SETTINGS[word].help)], f"{bold(word)} - ")
         lines += wrap([f"{char}set +{word} | {char}set -{word}"]
-                      + ([f"its words: {char}{protection.words} list, add <word>, del <number>"] if protection.words else []),
-                      f"{bold('Usage')}: ")
+                      + ([f"{tr('its words')}: {char}{protection.words} list, add <word>, del <number>"] if protection.words else []),
+                      f"{bold(tr('Usage'))}: ")
         own = [n for n, s in settings.SETTINGS.items()
                if n not in settings.PROTECTIONS and (n.startswith(protection.prefix + "-") or s.help.startswith(word + ":"))]
-        lines += wrap([f"{n} = {now(n)}" if on_channel else n for n in own], f"{bold('Settings')}: ")
-        lines += wrap([f"explained by {char}man <setting>", "users with access are never punished",
-                       "ops, voices and halfops are, unless +oprotect, +vprotect, +hoprotect"], f"{bold('Notes')}: ")
-        return lines + ([f"{bold('Now on ' + on_channel)}: {now(word)}"] if on_channel else [])
+        lines += wrap([f"{n} = {now(n)}" if on_channel else n for n in own], f"{bold(tr('Settings'))}: ")
+        lines += wrap([f"{tr('explained by')} {char}man <setting>", tr("users with access are never punished"),
+                       tr("ops, voices and halfops are, unless +oprotect, +vprotect, +hoprotect")], f"{bold(tr('Notes'))}: ")
+        return lines + ([f"{bold(tr('Now on ' + on_channel))}: {now(word)}"] if on_channel else [])
     if word in settings.MODULES and word not in every:  # works by itself, without a command
         names = settings.MODULES[word]
-        return (wrap([f"{n}: {settings.SETTINGS[n].help}" for n in names], f"{bold(word)} - ")
-                + wrap([f"{n} = {now(n)}" if on_channel else n for n in names], f"{bold('Settings')}: ")
-                + [f"{bold('Usage')}: {char}set +{names[0]} ; {char}set <setting> <value>"])
+        return (wrap([f"{n}: {tr(settings.SETTINGS[n].help)}" for n in names], f"{bold(word)} - ")
+                + wrap([f"{n} = {now(n)}" if on_channel else n for n in names], f"{bold(tr('Settings'))}: ")
+                + [f"{bold(tr('Usage'))}: {char}set +{names[0]} ; {char}set <setting> <value>"])
     if word in settings.SETTINGS and word not in every:
         setting = settings.SETTINGS[word]
-        lines = wrap([setting.help], f"{bold(word)} - ")
-        lines += wrap([with_char(settings.SYNTAX[setting.kind].format(word), ["set"]),
-                       f"{char}unset {word} brings back the normal value"], f"{bold('Usage')}: ")
+        lines = wrap([tr(setting.help)], f"{bold(word)} - ")
+        lines += wrap([with_char(tr(settings.SYNTAX[setting.kind].format(word)), ["set"]),
+                       f"{char}unset {word} {tr('brings back the normal value')}"], f"{bold(tr('Usage'))}: ")
         if setting.kind == "method":
-            lines += wrap([f"{n} = {m}" for n, m in settings.METHODS.items()], f"{bold('Methods')}: ")
+            lines += wrap([f"{n} = {tr(m)}" for n, m in settings.METHODS.items()], f"{bold(tr('Methods'))}: ")
         if setting.kind == "mask":
-            lines += wrap([f"{n} = {m}" for n, m in settings.MASKS.items()], f"{bold('Types')}: ")
+            lines += wrap([f"{n} = {m}" for n, m in settings.MASKS.items()], f"{bold(tr('Types'))}: ")
         if on_channel:
-            lines.append(f"{bold('Now on ' + on_channel)}: {now(word)}")
+            lines.append(f"{bold(tr('Now on ' + on_channel))}: {now(word)}")
         return lines
     if word not in every:
-        return help_lines(bot, channel, nick, host, question)  # topics, plugins or "there is no ..."
+        return help_lines(bot, channel, nick, host, question, code)  # topics, plugins or "there is no ..."
     command = every[word]
     if not asker.sees(command):
-        return [f"You have no access to {char}{word}."]
-    lines = [with_char(line, every) for line in describe(char + word, command["description"])]
+        return [tr(f"You have no access to {char}{word}.")]
+    lines = [with_char(line, every) for line in describe(char + word, command["description"], tr)]
     own = settings.MODULES.get(word) or [n for n in settings.SETTINGS if n.rsplit("-", 1)[0] == word]
     if own:
-        lines += wrap([f"{n} = {now(n)}" if on_channel else n for n in own], f"{bold('Settings')}: ")
+        lines += wrap([f"{n} = {now(n)}" if on_channel else n for n in own], f"{bold(tr('Settings'))}: ")
     flags = (command["flags"] or "").strip()
-    who = [a["name"] for a in v.access_list if a["flag"] in flags] if flags not in ("", "-") else ["everybody"]
-    return lines + [f"{bold('For')}: {', '.join(who)}"]
+    who = [a["name"] for a in v.access_list if a["flag"] in flags] if flags not in ("", "-") else [tr("everybody")]
+    return lines + [f"{bold(tr('For'))}: {', '.join(who)}"]
