@@ -1,5 +1,44 @@
 #########################################################################
 #
+# Version v1.1.0
+#
+#########################################################################
+
+Please read
+# the bot restarts once to install this version; no new libraries are needed
+# a master (m) now has access on all channels, as in BlackTools, without the commands of the owners. Masters of one channel from older versions become managers (M) of that channel
+# help answers by notice to the user who asked, and shows only the commands that user can use
+# the new protections, modules and settings are off on every channel until they are turned on with !set; the commands that existed keep working as before
+
+New
+# channel settings: set, unset, show, and man, a manual for every command and setting
+# moderation commands of BlackTools: k, warn, o, v, ho, mode, t, i, act, msg, omsg, broadcast, and the ban commands b, stick, black, n, id, mb, dr, vr, bw, spam, bot, troll, ub, sb, banlist
+# 24 channel protections, each with its own method, ban time, mask, texts and word lists
+# user commands: addhost, delhost, chuser, suspend, auto, ignore, exempt, nick, away, purge, forward, invisible, and a greeting chosen by each user
+# channel modules: limit, topic, greet, leave, anunt, clonescan, badchan, idle, private, gag, voiceme, voiceonmsg, antitake, votes, notes, aliases
+# tools for several channels and for X: xtools, cp, link, backchan, enable, disable, securemode
+# help queue (next, helped, skip, noidle), bt on all channels, autobroadcast and quote of the day
+# answers in Romanian: !myset lang ro for a user, !set lang ro for a channel; help and man follow the same choice
+# each user chooses how answers arrive: !myset output notice|chan|msg
+# rehash loads only the files that changed, puts the old code back when one fails, and says what needs a restart
+
+Solved
+# bans with a duration did not expire
+# the bot could flood itself off the server: lines now follow the server's pace, actions first
+# stored bans are matched as soon as a user joins, without reading all bans again
+# the login timeout from .env never started, so the bot could stay out of its channels
+# op access could not use the commands meant for op
+# IPv6 masks were cut at the first colon; sticky bans were not set again
+# asn, ip, weather and YouTube titles work again, as some sites they used are gone
+# the weather key no longer appears in answers
+
+Changed
+# access is checked more strictly: global bans and the ignore list are for owners and masters, info shows hosts only to the user and to higher levels, DCC chat needs access and only owners can stream the log
+# an admin of one channel can no longer delete users who have a higher level on another
+----------------------------------------------------------------------------------
+
+#########################################################################
+#
 # Version v1.0.46
 #
 #########################################################################
