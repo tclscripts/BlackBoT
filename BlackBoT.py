@@ -170,6 +170,14 @@ def _load_version():
 _restarting = False
 
 
+_IRC_FOLD = str.maketrans("[]\\~", "{}|^")
+
+
+def irc_fold(name):
+    """IRC ignores case in channel names (and treats []\\~ as {}|^); Python does not."""
+    return (name or "").lower().translate(_IRC_FOLD)
+
+
 class Bot(irc.IRCClient):
     def __init__(self, nickname, realname):
         try:
@@ -823,10 +831,10 @@ class Bot(irc.IRCClient):
 
     def _remove_user_from_channel(self, channel: str, nick: str):
 
-        nick = nick.lower()
+        nick, channel = nick.lower(), irc_fold(channel)
         self.channel_details = [
             row for row in self.channel_details
-            if not (row[0].lower() == channel and row[1].lower() == nick)
+            if not (irc_fold(row[0]) == channel and row[1].lower() == nick)
         ]
 
     def join_channel(self, name: str):
@@ -838,6 +846,7 @@ class Bot(irc.IRCClient):
             logger.info(f"⛔ Skipping join for {name} (temporarily ignored due to BAN/KEY/INVITE error).")
             return
 
+        name = self.canonical_channel(name)
         self.pending_join_requests[name.lower()] = name
         self.join(name)
 
@@ -1042,7 +1051,24 @@ class Bot(irc.IRCClient):
     def lineReceived(self, line):
         super().lineReceived(line.decode("utf-8", "replace"))
 
+    # in these the last parameter is free text, so only the first one can be a channel
+    _TEXT_COMMANDS = {"PRIVMSG", "NOTICE", "TOPIC", "KICK", "PART"}
+
+    def canonical_channel(self, name):
+        """The spelling the bot already uses for a channel, so #BT and #bt are never two channels."""
+        if not name or name[0] not in "#&":
+            return name
+        key = irc_fold(name)
+        for known in (*self.channels, *self.pending_join_requests.values(), *self.notOnChannels):
+            if irc_fold(known) == key:
+                return known
+        return name
+
     def handleCommand(self, command, prefix, params):
+        if command in self._TEXT_COMMANDS:
+            params = [self.canonical_channel(params[0]), *params[1:]] if params else params
+        else:
+            params = [self.canonical_channel(p) if p[:1] in "#&" and " " not in p else p for p in params]
         protections.before(self, command, prefix, params)
         super().handleCommand(command, prefix, params)
         protections.after(self, command, prefix, params)
@@ -1329,6 +1355,7 @@ class Bot(irc.IRCClient):
         # ==========================================================
         if nick == self.nickname:
             logger.warning(f"📉 I left {channel}. Wiping all data for this channel.")
+            self._forget_channel(channel)
 
             # 1. Curățăm channel_details
             self.channel_details = [
@@ -1488,6 +1515,24 @@ class Bot(irc.IRCClient):
             if chan_pending:
                 chan_pending.pop((kickee or "").lower(), None)
 
+    def _forget_channel(self, channel):
+        """The bot is no longer on the channel: what it knew of the people there is out of date."""
+        key = irc_fold(channel)
+        self.channel_details = [row for row in self.channel_details if not row or irc_fold(row[0]) != key]
+        self.known_users = {(c, n) for (c, n) in self.known_users if irc_fold(c) != key}
+        for store in ("pending_ban_checks", "channel_info", "channel_op_state"):
+            data = getattr(self, store, None)
+            if isinstance(data, dict):
+                for k in [k for k in data if irc_fold(k) == key]:
+                    data.pop(k, None)
+        # after a rejoin the bot must ask WHO again at once, whatever it asked before
+        for k in [k for k in self._cooldowns if ":" in k and irc_fold(k.split(":", 1)[1]) == key]:
+            self._cooldowns.pop(k, None)
+
+    def left(self, channel):
+        """Twisted calls this, not userLeft, when the bot itself parts."""
+        self.userLeft(self.nickname, channel)
+
     def kickedFrom(self, channel, kicker, message):
         """
         Apelată când BOTUL primește kick.
@@ -1502,6 +1547,7 @@ class Bot(irc.IRCClient):
         channel = channel or ""
         if not channel.startswith("#"):
             return
+        self._forget_channel(channel)  # also during a burst of kicks, when no rejoin is planned below
 
         # ----------------------------------------------------------
         # 0) Init anti-flood state (o singură dată)
@@ -2637,7 +2683,7 @@ class Bot(irc.IRCClient):
 
     def user_on_channel(self, channel, nick):
         for user_details in self.channel_details:
-            if user_details[0] == channel and user_details[1] == nick:
+            if irc_fold(user_details[0]) == irc_fold(channel) and user_details[1].lower() == nick.lower():
                 return True
         return False
 
@@ -2678,7 +2724,7 @@ class Bot(irc.IRCClient):
 
     def _get_user_modes(self, channel, nick):
         for user in self.channel_details:
-            if user[0] == channel and user[1] == nick:
+            if irc_fold(user[0]) == irc_fold(channel) and user[1].lower() == nick.lower():
                 return user[4] if isinstance(user[4], str) else ""
         return ""
 
@@ -2717,7 +2763,8 @@ class Bot(irc.IRCClient):
         nick = user.split("!")[0]
         host = user.split("!")[1]
         ident = user.split("!", 1)[1].split("@", 1)[0]
-        args = msg.split()
+        # a channel named in a command gets the spelling the bot uses for it
+        args = [self.canonical_channel(a) if i < 3 and a[:1] == "#" else a for i, a in enumerate(msg.split())]
         command = ""
         feedback = channel
         target_channel = channel
@@ -3472,7 +3519,7 @@ class Bot(irc.IRCClient):
     # channel privileges
     def user_is_voice(self, nick, chan):
         for arr in self.channel_details:
-            if arr[0] == chan and arr[1] == nick and '+' in arr[4]:
+            if irc_fold(arr[0]) == irc_fold(chan) and arr[1].lower() == nick.lower() and '+' in arr[4]:
                 return True
         return False
 
@@ -3522,7 +3569,7 @@ class Bot(irc.IRCClient):
 
     def user_has_no_status(self, nick, chan):
         for arr in self.channel_details:
-            if arr[0] == chan and arr[1] == nick and not arr[4]:
+            if irc_fold(arr[0]) == irc_fold(chan) and arr[1].lower() == nick.lower() and not arr[4]:
                 return True
         return False
 

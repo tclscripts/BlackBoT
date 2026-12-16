@@ -72,7 +72,7 @@ def cmd_ban(self, channel, feedback, nick, host, msg):
         for row in rows:
             if not isinstance(row, (list, tuple)) or not row:
                 continue
-            if row[0] != chan:
+            if (row[0] or '').lower() != (chan or '').lower():
                 continue
             # row structure: [channel, nick, ident, host, privileges, realname, userId]
             n = row[1] if len(row) > 1 else None

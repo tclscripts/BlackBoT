@@ -174,7 +174,7 @@ class UserAnalytics:
                 COUNT(*) as messages
             FROM IRC_EVENTS
             WHERE botId = ? 
-              AND channel = ? 
+              AND channel = ? COLLATE NOCASE 
               AND nick = ?
               AND event_type IN ('PRIVMSG', 'ACTION')
               AND date(ts, 'unixepoch') >= ?
@@ -222,7 +222,7 @@ class UserAnalytics:
                 COUNT(*) as messages
             FROM IRC_EVENTS
             WHERE botId = ? 
-              AND channel = ? 
+              AND channel = ? COLLATE NOCASE 
               AND nick = ?
               AND event_type IN ('PRIVMSG', 'ACTION')
               AND date(ts, 'unixepoch') >= ?
@@ -277,7 +277,7 @@ class UserAnalytics:
                 COUNT(*) as messages
             FROM IRC_EVENTS
             WHERE botId = ? 
-              AND channel = ? 
+              AND channel = ? COLLATE NOCASE 
               AND nick = ?
               AND event_type IN ('PRIVMSG', 'ACTION')
               AND date(ts, 'unixepoch') >= ?
@@ -340,7 +340,7 @@ class UserAnalytics:
             SELECT to_nick as partner, SUM(count) as replies
             FROM STATS_REPLY_PAIRS
             WHERE botId = ? 
-              AND channel = ? 
+              AND channel = ? COLLATE NOCASE 
               AND from_nick = ?
             GROUP BY to_nick
         """
@@ -350,7 +350,7 @@ class UserAnalytics:
             SELECT from_nick as partner, SUM(count) as replies
             FROM STATS_REPLY_PAIRS
             WHERE botId = ? 
-              AND channel = ? 
+              AND channel = ? COLLATE NOCASE 
               AND to_nick = ?
             GROUP BY from_nick
         """
@@ -411,7 +411,7 @@ class UserAnalytics:
             SELECT from_nick, to_nick, count
             FROM STATS_REPLY_PAIRS
             WHERE botId = ? 
-              AND channel = ?
+              AND channel = ? COLLATE NOCASE
               AND count >= ?
             ORDER BY count DESC
         """
@@ -479,7 +479,7 @@ class UserAnalytics:
             SELECT message, date(ts, 'unixepoch') as day
             FROM IRC_EVENTS
             WHERE botId = ? 
-              AND channel = ? 
+              AND channel = ? COLLATE NOCASE 
               AND nick = ?
               AND event_type IN ('PRIVMSG', 'ACTION')
               AND message IS NOT NULL
@@ -567,7 +567,7 @@ class UserAnalytics:
                 message
             FROM IRC_EVENTS
             WHERE botId = ? 
-              AND channel = ? 
+              AND channel = ? COLLATE NOCASE 
               AND nick = ?
               AND event_type IN ('PRIVMSG', 'ACTION')
               AND message IS NOT NULL
@@ -644,7 +644,7 @@ class UserAnalytics:
                 MAX(last_seen_ts) as last_seen
             FROM STATS_DAILY
             WHERE botId = ? 
-              AND channel = ? 
+              AND channel = ? COLLATE NOCASE 
               AND nick = ?
               AND date >= ?
         """

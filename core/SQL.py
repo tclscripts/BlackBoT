@@ -250,7 +250,7 @@ class SQL:
         if channel:
             select_sql = (
                 "SELECT id FROM BANS_LOCAL "
-                "WHERE botId = ? AND channel = ? AND ban_mask = ? AND ban_type = ? "
+                "WHERE botId = ? AND channel = ? COLLATE NOCASE AND ban_mask = ? AND ban_type = ? "
                 "LIMIT 1"
             )
             select_params = (botId, channel, ban_mask, ban_type)
@@ -368,7 +368,7 @@ class SQL:
         now = int(time.time())
         if channel:
             # local bans pentru un canal
-            sql = "SELECT * FROM BANS_LOCAL WHERE botId = ? AND channel = ?"
+            sql = "SELECT * FROM BANS_LOCAL WHERE botId = ? AND channel = ? COLLATE NOCASE"
             params.append(channel)
             if not include_expired:
                 sql += " AND (expires_at IS NULL OR expires_at > ?)"
@@ -589,7 +589,7 @@ class SQL:
         return last_row_id
 
     def sqlite3_delchan(self, channel, botId):
-        self.sqlite3_update("DELETE FROM CHANNELS WHERE channelName = ? AND botId = ?", (channel, botId))
+        self.sqlite3_update("DELETE FROM CHANNELS WHERE channelName COLLATE NOCASE = ? AND botId = ?", (channel, botId))
 
     ##
     # get stored channels
@@ -914,7 +914,7 @@ class SQL:
     # auto suspend SQL procedure
     def sqlite_auto_suspend_channel(self, channel, reason):
         timestamp = time.time()
-        self.sqlite3_insert("UPDATE CHANNELS SET status = 1, comment = ?, lastChangedTime = ? WHERE channelName = ?", (reason , timestamp, channel))
+        self.sqlite3_insert("UPDATE CHANNELS SET status = 1, comment = ?, lastChangedTime = ? WHERE channelName COLLATE NOCASE = ?", (reason , timestamp, channel))
         print(f"[INFO] Marked channel {channel} as suspended in DB")
 
     # get max connect time si max uptime
@@ -931,7 +931,7 @@ class SQL:
 
     # check if channel is suspended
     def sqlite_is_channel_suspended(self, channel):
-        query = "SELECT status FROM CHANNELS WHERE channelName = ?"
+        query = "SELECT status FROM CHANNELS WHERE channelName COLLATE NOCASE = ?"
         result = self.sqlite_select(query, (channel,))
         if result and result[0][0] == 1:
             return True
@@ -1114,13 +1114,13 @@ class SQL:
         query = """
             SELECT 1 FROM CHANNELACCESS ca
             JOIN CHANNELS ch ON ca.channelId = ch.id
-            WHERE ca.botId = ? AND ca.userId = ? AND ch.channelName = ?
+            WHERE ca.botId = ? AND ca.userId = ? AND ch.channelName COLLATE NOCASE = ?
             LIMIT 1
         """
         return bool(self.sqlite_select(query, (botId, userId, channel)))
 
     def sqlite_get_channel_id(self, botId, channel_name):
-        query = "SELECT id FROM CHANNELS WHERE botId = ? AND channelName = ?"
+        query = "SELECT id FROM CHANNELS WHERE botId = ? AND channelName COLLATE NOCASE = ?"
         result = self.sqlite_select(query, (botId, channel_name))
         return result[0][0] if result else None
 
@@ -1134,7 +1134,7 @@ class SQL:
             SELECT ca.accessId
             FROM CHANNELACCESS ca
             JOIN CHANNELS ch ON ca.channelId = ch.id
-            WHERE ca.botId = ? AND ca.userId = ? AND ch.channelName = ?
+            WHERE ca.botId = ? AND ca.userId = ? AND ch.channelName COLLATE NOCASE = ?
         """
         result = self.sqlite_select(query, (botId, userId, channel))
         return result[0][0] if result else None
@@ -1151,7 +1151,7 @@ class SQL:
             JOIN CHANNELACCESS ca ON ca.userId = u.id
             JOIN VALIDACCESS va ON va.accessId = ca.accessId
             JOIN CHANNELS ch ON ch.id = ca.channelId
-            WHERE ch.channelName = ? AND ch.botId = ? AND va.accessFlag = ?
+            WHERE ch.channelName COLLATE NOCASE = ? AND ch.botId = ? AND va.accessFlag = ?
         """
         return self.sqlite_select(query, (channel, botId, flag))
 
@@ -1175,7 +1175,7 @@ class SQL:
                             SELECT va.accessFlag FROM VALIDACCESS va
                             JOIN CHANNELACCESS ca ON ca.accessId = va.accessId
                             JOIN CHANNELS ch ON ca.channelId = ch.id
-                            WHERE ca.botId = ? AND ca.userId = ? AND ch.channelName = ?
+                            WHERE ca.botId = ? AND ca.userId = ? AND ch.channelName COLLATE NOCASE = ?
                         """
             results = self.sqlite_select(query, (botId, userId, channel))
             flags = [row[0] for row in results]
@@ -1203,7 +1203,7 @@ class SQL:
             JOIN CHANNELACCESS ca ON u.id = ca.userId
             JOIN CHANNELS ch ON ca.channelId = ch.id
             JOIN VALIDACCESS va ON ca.accessId = va.accessId
-            WHERE ca.botId = ? AND ch.channelName = ?
+            WHERE ca.botId = ? AND ch.channelName COLLATE NOCASE = ?
         """
         return self.sqlite_select(query, (botId, channel))
 
@@ -1307,7 +1307,7 @@ class SQL:
         query = """
             SELECT addedBy, addedTime, status, comment
             FROM CHANNELS
-            WHERE botId = ? AND channelName = ?
+            WHERE botId = ? AND channelName COLLATE NOCASE = ?
             COLLATE NOCASE
         """
         result = self.sqlite_select(query, (botId, channel))
@@ -1336,7 +1336,7 @@ class SQL:
             SELECT 1
             FROM CHANNELACCESS ca
             JOIN CHANNELS ch ON ca.channelId = ch.id
-            WHERE ca.botId = ? AND ch.channelName = ? AND ca.userId = ?
+            WHERE ca.botId = ? AND ch.channelName COLLATE NOCASE = ? AND ca.userId = ?
             COLLATE NOCASE LIMIT 1
         """
         return bool(self.sqlite_select(query, (botId, channel, userId)))
@@ -1427,6 +1427,72 @@ class SQL:
                             """)
         self.sqlite3_execute("CREATE INDEX IF NOT EXISTS idx_seen_ts ON SEEN(last_ts DESC);")
         self.sqlite3_execute("CREATE INDEX IF NOT EXISTS idx_seen_host ON SEEN(host);")
+
+    # statistics that are counts: rebuilt from IRC_EVENTS when channel names are joined
+    _STATS_COUNTERS = ("STATS_DAILY", "STATS_HOURLY", "STATS_CHANNEL", "STATS_WORDS_DAILY", "STATS_REPLY_PAIRS")
+
+    def sqlite_merge_channel_spellings(self):
+        """IRC ignores case in channel names. Up to 1.1.0 the bot did not, so #BT and #bt were stored
+        apart: seen, quotes, bans and statistics. They are joined once under the name in CHANNELS."""
+        tables = {}
+        for (t,) in self.sqlite_select("SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'CHANNELS'"):
+            cols = [c[1] for c in self.sqlite_select(f"PRAGMA table_info({t})")]
+            if "channel" in cols:
+                tables[t] = "botId" in cols
+        spellings = {}
+        for t, has_bot in tables.items():
+            bot_col = "botId" if has_bot else "NULL"
+            for bot, chan in self.sqlite_select(f"SELECT DISTINCT {bot_col}, channel FROM {t} WHERE channel LIKE '#%'"):
+                spellings.setdefault((bot, chan.lower()), set()).add(chan)
+        stored = {}
+        for bot, c in self.sqlite_select("SELECT botId, channelName FROM CHANNELS"):
+            stored[(bot, c.lower())] = stored[(None, c.lower())] = c  # QUOTES has no botId
+        merges = []
+        for key, names in spellings.items():
+            name = stored.get(key) or min(names)
+            if names - {name}:
+                merges.append((key[0], name))
+        if not merges:
+            return
+
+        recount = False
+        if "IRC_EVENTS" in tables and "STATS_DAILY" in tables and "STATS_AGGREGATOR_STATE" in [
+                t for (t,) in self.sqlite_select("SELECT name FROM sqlite_master WHERE type = 'table'")]:
+            first_ts = self.sqlite_select("SELECT MIN(ts) FROM IRC_EVENTS")[0][0]
+            first_day = self.sqlite_select("SELECT MIN(date) FROM STATS_DAILY")[0][0]
+            recount = first_day is None or (
+                first_ts is not None and time.strftime("%Y-%m-%d", time.localtime(first_ts)) <= first_day)
+
+        for bot, name in merges:
+            if "SEEN" in tables and bot is not None:  # one row for each person: the newest
+                self.sqlite3_update(
+                    "DELETE FROM SEEN WHERE botId = ? AND channel = ? COLLATE NOCASE AND rowid NOT IN ("
+                    "SELECT (SELECT s.rowid FROM SEEN s WHERE s.botId = g.botId AND s.channel = ? COLLATE NOCASE "
+                    "AND s.nick = g.nick COLLATE NOCASE ORDER BY s.last_ts DESC LIMIT 1) "
+                    "FROM (SELECT DISTINCT botId, LOWER(nick) AS nick FROM SEEN WHERE botId = ? "
+                    "AND channel = ? COLLATE NOCASE) g)", (bot, name, name, bot, name))
+            public = None
+            if "STATS_PRIVACY" in tables and bot is not None:
+                public = self.sqlite_select("SELECT MIN(public_stats) FROM STATS_PRIVACY "
+                                            "WHERE botId = ? AND channel = ? COLLATE NOCASE", (bot, name))[0][0]
+            for t, has_bot in tables.items():
+                if recount and t in self._STATS_COUNTERS or has_bot != (bot is not None):
+                    continue  # counts are emptied below and counted again
+                where = ("botId = ? AND " if has_bot else "") + "channel = ? COLLATE NOCASE AND channel != ?"
+                args = ((bot,) if has_bot else ()) + (name, name)
+                self.sqlite3_update(f"UPDATE OR IGNORE {t} SET channel = ? WHERE {where}", (name, *args))
+                if t not in self._STATS_COUNTERS:  # what is left would be a second copy; counts are kept
+                    self.sqlite3_update(f"DELETE FROM {t} WHERE {where}", args)
+            if public is not None:
+                self.sqlite3_update("UPDATE STATS_PRIVACY SET public_stats = ? WHERE botId = ? AND channel = ?",
+                                    (public, bot, name))
+        if recount:
+            for t in self._STATS_COUNTERS:
+                if t in tables:
+                    self.sqlite3_update(f"DELETE FROM {t}", ())
+            self.sqlite3_update("INSERT OR REPLACE INTO STATS_AGGREGATOR_STATE (id, last_processed_id) VALUES (1, 0)", ())
+        logger.info(f"Joined the spellings of {len(merges)} channel(s): "
+                    f"{', '.join(n for _, n in merges)}" + ("; the statistics are counted again" if recount else ""))
 
     def sqlite3_createTables(self):
         users_query = """ CREATE TABLE IF NOT EXISTS USERS (
@@ -1659,6 +1725,7 @@ class SQL:
             self.sqlite3_update("UPDATE CHANNELACCESS SET accessId = (SELECT accessId FROM VALIDACCESS WHERE accessFlag = 'M') "
                                 "WHERE accessId IN (SELECT accessId FROM VALIDACCESS WHERE accessFlag = 'm')", ())
             logger.info(f"{old[0][0]} masters of one channel are managers there now; a master has access on all channels")
+        self.sqlite_merge_channel_spellings()
 
         indexes = [
             "CREATE INDEX IF NOT EXISTS idx_users_bot ON USERS(botId)",

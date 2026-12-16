@@ -159,8 +159,8 @@ class Plugin(PluginBase):
                     last_ts    = ?,
                     join_ts    = COALESCE(?, join_ts)
                 WHERE botId = ?
-                  AND channel = ?
-                  AND nick = ?
+                  AND channel = ? COLLATE NOCASE
+                  AND nick = ? COLLATE NOCASE
                 """,
                 (
                     ident, host, event, reason, now, join_ts,
@@ -174,11 +174,14 @@ class Plugin(PluginBase):
                 INSERT
                 OR IGNORE INTO SEEN
                     (botId, channel, nick, ident, host, last_event, reason, last_ts, join_ts)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+                 WHERE NOT EXISTS (SELECT 1 FROM SEEN WHERE botId = ? AND channel = ? COLLATE NOCASE
+                                   AND nick = ? COLLATE NOCASE)
                 """,
                 (
                     self.bot.botId, channel, nick,
-                    ident, host, event, reason, now, join_ts
+                    ident, host, event, reason, now, join_ts,
+                    self.bot.botId, channel, nick
                 )
             )
 
@@ -229,7 +232,7 @@ class Plugin(PluginBase):
         try:
             # total rows in channel
             r1 = self.sql.sqlite_select(
-                "SELECT COUNT(*) FROM SEEN WHERE botId = ? AND channel = ?",
+                "SELECT COUNT(*) FROM SEEN WHERE botId = ? AND channel = ? COLLATE NOCASE",
                 (self.bot.botId, channel),
             )
             total = r1[0][0] if r1 and r1[0] else 0
@@ -239,7 +242,7 @@ class Plugin(PluginBase):
                 """
                 SELECT last_event, COUNT(*) as c
                   FROM SEEN
-                 WHERE botId = ? AND channel = ?
+                 WHERE botId = ? AND channel = ? COLLATE NOCASE
                  GROUP BY last_event
                  ORDER BY c DESC
                  LIMIT 5
@@ -290,7 +293,7 @@ class Plugin(PluginBase):
                 """
                 SELECT nick, ident, host, last_event, reason, last_ts
                   FROM SEEN
-                 WHERE botId = ? AND channel = ? AND nick = ?
+                 WHERE botId = ? AND channel = ? COLLATE NOCASE AND nick = ? COLLATE NOCASE
                 """,
                 (self.bot.botId, channel, nick),
             )
@@ -307,7 +310,7 @@ class Plugin(PluginBase):
                 """
                 SELECT nick, ident, host, last_event, reason, last_ts
                   FROM SEEN
-                 WHERE botId = ? AND channel = ? AND nick LIKE ? ESCAPE '\\'
+                 WHERE botId = ? AND channel = ? COLLATE NOCASE AND nick LIKE ? ESCAPE '\\'
                  ORDER BY last_ts DESC
                  LIMIT 5
                 """,
@@ -330,7 +333,7 @@ class Plugin(PluginBase):
                 """
                 SELECT nick, ident, host, last_event, reason, last_ts
                   FROM SEEN
-                 WHERE botId = ? AND channel = ?
+                 WHERE botId = ? AND channel = ? COLLATE NOCASE
                    AND ident LIKE ? ESCAPE '\\'
                    AND host  LIKE ? ESCAPE '\\'
                  ORDER BY last_ts DESC
@@ -413,7 +416,7 @@ class Plugin(PluginBase):
         # Quit affects all channels where the nick exists.
         try:
             chans = self.sql.sqlite_select(
-                "SELECT channel FROM SEEN WHERE botId = ? AND nick = ?",
+                "SELECT channel FROM SEEN WHERE botId = ? AND nick = ? COLLATE NOCASE",
                 (self.bot.botId, nick),
             )
             for (ch,) in chans or []:
@@ -431,13 +434,13 @@ class Plugin(PluginBase):
         # Update across channels: keep row key by channel+nick, so we replace old with new.
         try:
             rows = self.sql.sqlite_select(
-                "SELECT channel, ident, host FROM SEEN WHERE botId = ? AND nick = ?",
+                "SELECT channel, ident, host FROM SEEN WHERE botId = ? AND nick = ? COLLATE NOCASE",
                 (self.bot.botId, oldnick),
             )
             for channel, ident, host in rows or []:
                 # delete old
                 self.sql.sqlite3_update(
-                    "DELETE FROM SEEN WHERE botId = ? AND channel = ? AND nick = ?",
+                    "DELETE FROM SEEN WHERE botId = ? AND channel = ? COLLATE NOCASE AND nick = ? COLLATE NOCASE",
                     (self.bot.botId, channel, oldnick),
                 )
                 # upsert new with NICK event

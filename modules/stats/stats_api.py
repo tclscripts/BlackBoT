@@ -88,9 +88,20 @@ def _require_sql():
 
 
 def _ensure_channel_hash(channel: str) -> str:
+    """The channel as it is stored: /ui/bt and /ui/BT show the same #BT."""
     if not channel:
         return channel
-    return channel if channel.startswith("#") else f"#{channel}"
+    channel = channel if channel.startswith("#") else f"#{channel}"
+    try:
+        for table, column in (("STATS_CHANNEL", "channel"), ("CHANNELS", "channelName")):
+            found = sql.sqlite_select(
+                f"SELECT {column} FROM {table} WHERE botId = ? AND {column} = ? COLLATE NOCASE LIMIT 1",
+                (_get_bot_id(), channel))
+            if found:
+                return found[0][0]
+    except Exception:
+        pass
+    return channel
 
 
 def _fmt_last_activity(ts: Optional[int]) -> str:
