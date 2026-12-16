@@ -13,7 +13,7 @@ from twisted.internet import reactor
 
 from core import channel_actions as actions
 from core import channel_settings as settings
-from core import bot_commands, help_queue, lang, links, protections, undernet_tools
+from core import bot_commands, cycle, help_queue, lang, links, protections, undernet_tools
 from core.ban_expiration_manager import mask_to_regex, user_forms
 from core.channel_commands import _build_mask, _place_ban
 from core.environment_config import config
@@ -127,6 +127,7 @@ def _tick(bot_id):
     for channel in list(bot.channels):
         try:
             undernet_tools.tick(bot, channel)
+            cycle.tick(bot, channel)
             help_queue.quote(bot, channel)
         except Exception as e:
             logger.error(f"undernet or quoteofday on {channel}: {e}", exc_info=True)

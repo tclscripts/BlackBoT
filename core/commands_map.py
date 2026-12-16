@@ -10,7 +10,7 @@ from core.environment_config import config
 # What "help" shows together, in this order. A command that is not here appears under "system".
 command_groups = {
     'channel': ['k', 'warn', 'o', 'v', 'ho', 'op', 'deop', 'voice', 'devoice', 'hop', 'hdeop', 'mode', 't', 'i',
-                'cycle', 'channels', 'addchan', 'delchan', 'purge'],
+                'cycle', 'join', 'channels', 'addchan', 'delchan', 'purge'],
     'bans': [*BAN_COMMANDS, 'ub', 'sb', 'banlist', 'gag', 'ungag', 'ban', 'unban'],
     'settings': ['set', 'unset', 'show'],
     'protections': [*START_WORDS],
@@ -64,7 +64,10 @@ command_definitions = [
      'flags': 'NnmMAO', 'id': '8'},
 
     {'name': 'cycle',
-     'description': 'Leave and immediately rejoin the current channel.\nUsage: !cycle [#channel]\nNotes: Useful for regaining ops when channel has +i/+k changes.',
+     'description': 'Leave the channel and join it again, at once or after some seconds.\n'
+                    'Usage: !cycle [#channel] [seconds|reason]\nExamples:\n  !cycle\n  !cycle 600 : back in 10 minutes\n'
+                    '  !cycle Back soon\nNotes: At most 3600 seconds. Meanwhile !channels shows when I come back, and !join brings '
+                    'me back before. Alone on a channel without op, I cycle on my own: !set -cycle turns it off.',
      'flags': 'Nnm', 'id': '9'},
 
     {'name': 'uptime',
@@ -72,7 +75,7 @@ command_definitions = [
      'flags': 'Nnm', 'id': '10'},
 
     {'name': 'channels',
-     'description': 'List registered channels and their status.\nUsage: !channels\nOutput: #chan:ok | #chan:suspended | #chan:no-op | #chan:offline',
+     'description': 'List registered channels and their status.\nUsage: !channels\nOutput: #chan:ok | #chan:suspended | #chan:no-op | #chan:offline | #chan:banned | #chan:cycling, back in 5m 10s',
      'flags': 'Nnm', 'id': '11'},
 
     {'name': 'pass',
@@ -443,8 +446,11 @@ _add(128, 'away', 'Nn', 'Show or change my away message.\nUsage: !away [message|
 _add(129, 'purge', 'NnmM', 'Make me leave a channel for good and forget its users, settings and word lists.\n'
      'Usage: !purge <reason>\nExamples:\n  !purge we moved to another channel\n'
      'Notes: This cannot be undone, so I ask for the same command again within a minute.')
+_add(130, 'join', 'Nnm', 'Join one of my channels now: also during a cycle, after a ban, or when I suspended it myself.\n'
+     'Usage: !join <#channel>\nNotes: When I am banned or the channel is closed and I am logged in to X, I ask X for an unban '
+     'or an invite. Once I am in, the suspension that I gave the channel myself is lifted; one given with a command stays.')
 for _command in command_definitions:
     if _command['name'] in command_groups['channel'] + command_groups['bans'] + command_groups['settings'] \
             + command_groups['protections'] + command_groups['users'] + command_groups['automatic'] + command_groups['queue'] + ['vote', 'enable', 'disable'] \
-            and int(_command['id']) >= 40 and _command['name'] not in ('channels', 'addchan', 'delchan', 'voiceme'):
+            and int(_command['id']) >= 40 and _command['name'] not in ('channels', 'addchan', 'delchan', 'voiceme', 'join'):
         _command['description'] += '\n' + _CHANNEL.format(_command['name']).replace('Notes', 'Channel')

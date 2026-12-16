@@ -114,7 +114,7 @@ from core.cache_manager import (
 )
 from core.monitor_client import ensure_enrollment, send_heartbeat, send_monitor_offline
 from core.log import get_logger, install_excepthook, log_session_banner
-from core import output, protections, user_lists
+from core import cycle, output, protections, user_lists
 from core.ban_expiration_manager import BanExpirationManager, strip_hops
 from core.send_queue import SendQueue, ACTION
 from core.help import reply
@@ -1072,6 +1072,10 @@ class Bot(irc.IRCClient):
         protections.before(self, command, prefix, params)
         super().handleCommand(command, prefix, params)
         protections.after(self, command, prefix, params)
+        try:
+            cycle.after_line(self, command, params)
+        except Exception as e:
+            logger.error(f"cycle after {command}: {e}", exc_info=True)
 
     def connectionLost(self, reason):
         # shutdown stats system
@@ -1151,6 +1155,14 @@ class Bot(irc.IRCClient):
         # Add channel to list if not present
         if channel not in self.channels:
             self.channels.append(channel)
+        cycle.joined(self, channel)
+        # in again: a suspension that the bot gave itself is over; one given with a command stays
+        try:
+            if self.sql.sqlite_unsuspend_auto_channel(channel):
+                logger.info(f"📋 {channel} is no longer suspended: I am on it again")
+                self.notOnChannels[:] = [c for c in self.notOnChannels if c.lower() != channel.lower()]
+        except Exception as e:
+            logger.error(f"Could not lift the suspension of {channel}: {e}")
 
         # Remove from pending rejoin list
         if hasattr(self, "rejoin_pending") and channel in self.rejoin_pending:

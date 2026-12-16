@@ -230,6 +230,8 @@ SETTINGS.update({
     "dontop": Setting("flag", False, "Ops without access on the bot may not give op to others: both lose it."),
     "vote": Setting("flag", False, "Let users vote on the channel (vote)."),
     "votegreet": Setting("flag", False, "Tell users who join which votes are open."),
+    "cycle": Setting("flag", True, "Leave and join again at once when the bot is alone on the channel without op: the server "
+                                   "gives op to who creates a channel. On unless turned off, at most once in 5 minutes."),
     "xtools": Setting("flag", False, "Ask X for op when the bot has none, for an unban when it is banned and for an invite when "
                                      "it cannot join. The bot must be logged in to X and have access there."),
     "securemode": Setting("flag", False, "Against floods of bots, on Undernet: while the channel has the modes +D and +m, the bot "

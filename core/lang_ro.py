@@ -56,6 +56,22 @@ TEXTS = {
     "manual: {}": "manual: {}",
     "I have no op on {c}.": "Nu am op pe {}.",
     "I am not on {}.": "Nu sunt pe {}.",
+    "At most {n} seconds: I will be back in {}.": "Cel mult {} de secunde: revin in {}.",
+    "I leave {c} and come back in {}. {} brings me back now.": "Ies de pe {} si revin in {}. {} ma aduce inapoi acum.",
+    "{c} is not one of my channels. To add it: {}": "{} nu e printre canalele mele. Ca sa-l adaugi: {}",
+    "{c} was suspended with a command; it stays so.": "{} a fost suspendat cu o comanda; ramane asa.",
+    "I am already on {c}.": "Sunt deja pe {}.",
+    "Joining {c}": "Intru pe {}",
+    "cycle stopped": "cycle oprit",
+    "was refused before": "fusesem refuzat",
+    "suspended by me; lifted once I am in": "suspendat de mine; se ridica dupa ce intru",
+    "I cannot join {c}: I am banned there. Asking X for an unban.": "Nu pot intra pe {}: sunt banat acolo. Ii cer lui X unban.",
+    "I cannot join {c}: I am banned there. I am not logged in to X, so it cannot help.":
+        "Nu pot intra pe {}: sunt banat acolo. Nu sunt logat la X, deci nu ma poate ajuta.",
+    "I cannot join {c}: it is closed to me (invite only, key or full). Asking X for an invite.":
+        "Nu pot intra pe {}: e inchis pentru mine (doar cu invite, cu cheie sau plin). Ii cer lui X invite.",
+    "I cannot join {c}: it is closed to me (invite only, key or full). I am not logged in to X, so it cannot help.":
+        "Nu pot intra pe {}: e inchis pentru mine (doar cu invite, cu cheie sau plin). Nu sunt logat la X, deci nu ma poate ajuta.",
     "{w} is not on {c}.": "{} nu este pe {}.",
     "{w} is not on {c}. Give a mask, such as *!*@host": "{} nu este pe {}. Da o masca, de exemplu *!*@host",
     "{} is already on the list.": "{} este deja in lista.",

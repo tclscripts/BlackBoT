@@ -109,8 +109,16 @@ TEXTS = {
         "Daca un fisier are o eroare, robotelul merge mai departe cu codul vechi. Pentru schimbari in BlackBoT.py e nevoie de restart.",
     "Give +o (operator) to yourself or to a target.": "Da op (+o) tie sau altcuiva.",
     "Defaults to caller if no nick provided.": "Fara nick, tie.",
-    "Leave and immediately rejoin the current channel.": "Iese de pe canal si intra imediat inapoi.",
-    "Useful for regaining ops when channel has +i/+k changes.": "De folos cand robotelul trebuie sa intre din nou pe canal.",
+    "Leave the channel and join it again, at once or after some seconds.": "Iese de pe canal si intra inapoi, imediat sau dupa cateva secunde.",
+    "!cycle 600 : back in 10 minutes": "!cycle 600 : inapoi in 10 minute",
+    "At most 3600 seconds. Meanwhile !channels shows when I come back, and !join brings me back before. Alone on a channel without op, I cycle on my own: !set -cycle turns it off.":
+        "Cel mult 3600 de secunde. Intre timp !channels arata cand revin, iar !join ma aduce inapoi mai devreme. Cand sunt singur pe un canal fara op, fac cycle singur: !set -cycle opreste asta.",
+    "Join one of my channels now: also during a cycle, after a ban, or when I suspended it myself.":
+        "Intru acum pe unul din canalele mele: si in timpul unui cycle, dupa un ban sau cand l-am suspendat singur.",
+    "When I am banned or the channel is closed and I am logged in to X, I ask X for an unban or an invite. Once I am in, the suspension that I gave the channel myself is lifted; one given with a command stays.":
+        "Daca sunt banat sau canalul e inchis si sunt logat la X, ii cer lui X unban sau invite. Dupa ce intru, suspendarea pusa de mine se ridica; cea data cu o comanda ramane.",
+    "Leave and join again at once when the bot is alone on the channel without op: the server gives op to who creates a channel. On unless turned off, at most once in 5 minutes.":
+        "Iese si intra imediat inapoi cand robotelul e singur pe canal fara op: serverul da op celui care creeaza canalul. Pornit pana e oprit, cel mult o data la 5 minute.",
     "Show how long the bot process has been running.": "Arata de cat timp merge robotelul.",
     "List registered channels and their status.": "Lista canalelor salvate si starea lor.",
     "Give +v (voice) to yourself or to a target.": "Da voice (+v) tie sau altcuiva.",

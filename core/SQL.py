@@ -917,6 +917,14 @@ class SQL:
         self.sqlite3_insert("UPDATE CHANNELS SET status = 1, comment = ?, lastChangedTime = ? WHERE channelName COLLATE NOCASE = ?", (reason , timestamp, channel))
         print(f"[INFO] Marked channel {channel} as suspended in DB")
 
+    def sqlite_unsuspend_auto_channel(self, channel):
+        """Lift the suspension that the bot gave itself (status 1). One given with a command would have another status."""
+        found = self.sqlite_select("SELECT 1 FROM CHANNELS WHERE channelName COLLATE NOCASE = ? AND status = 1", (channel,))
+        if found:
+            self.sqlite3_update("UPDATE CHANNELS SET status = 0, comment = NULL, lastChangedTime = ? "
+                                "WHERE channelName COLLATE NOCASE = ? AND status = 1", (time.time(), channel))
+        return bool(found)
+
     # get max connect time si max uptime
     def sqlite_get_bot_stats(self, bot_id):
         query = """

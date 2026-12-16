@@ -467,7 +467,9 @@ With `-type 1` only users with access may vote. `!set +votegreet` tells users wh
 
 | Command | Action |
 |---|---|
-| `!addchan`, `!delchan`, `!channels`, `!cycle` | Manage the bot's channels (masters too) |
+| `!addchan`, `!delchan`, `!channels` | Manage the bot's channels (masters too) |
+| `!cycle [#channel] [seconds\|reason]` | Leave a channel and join it again, at once or after up to 3600 seconds. While the bot is out, `!channels` shows when it comes back. Masters too. |
+| `!join <#channel>` | Join one of the bot's channels now: also during a cycle, after a ban, or when the bot suspended the channel itself after failing to get in. If the bot is banned or the channel is closed, it asks X for an unban or an invite (when logged in to X). A suspension given with a command stays. Masters too. |
 | `!rehash` | Load changed code and settings without leaving IRC |
 | `!nick <new nick>` | Change the bot's nick until the next restart. The permanent one is `BLACKBOT_NICKNAME` in `.env`. |
 | `!away [message\|off]` | Show or change the bot's away message; it is kept after a restart |
@@ -483,10 +485,11 @@ With `-type 1` only users with access may vote. `!set +votegreet` tells users wh
 
 ## Channel settings
 
-Settings belong to one channel and never affect the others. Everything is off until it is turned on.
+Settings belong to one channel and never affect the others. Everything is off until it is turned on, except `+cycle`.
 
 | Setting | Effect |
 |---|---|
+| `+cycle` | When the bot is alone on the channel without op, it leaves and joins again at once: the server gives op to whoever creates a channel. At most once in 5 minutes. **On** unless turned off with `!set -cycle`. |
 | `+xonly` | Kick, ban and set the topic through Undernet's X, even when the bot has no op. The bot must be logged in to X and have access on the channel. |
 | `xbanlevel`, `xbantime` | Level and duration of the bans set through X |
 | `+showhandle`, `+showid`, `+showtime`, `+showcount`, `+showurl` | Add the user, the ban's ID, its duration, the kick counter or the channel's address to kick reasons |

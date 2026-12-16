@@ -1,5 +1,6 @@
 import functools
 import time
+from core import cycle, undernet_tools
 from core import bot_commands, channel_commands, help_queue, lang, link_commands, links, module_commands, output, user_commands, user_lists
 from core.ban_expiration_manager import split_realname
 from core.channel_settings import forget as forget_settings, get as channel_setting, parse_time
@@ -985,7 +986,9 @@ def cmd_channels(self, channel, feedback, nick, host, msg):
     if not channels:
         self.send_message(feedback, "🔍 No registered channels.")
         return
-    joined_lower = {c.lower() for c in (self.channels or [])}
+    me = self.nickname.lower()
+    joined_lower = {r[0].lower() for r in list(self.channel_details) if r[1].lower() == me}
+    banned = {c.lower() for c in (*getattr(self, "_ban_retry_active", ()), *getattr(self, "banned_channels", ()))}
     owner = self.sql.sqlite_has_access_flags(self.botId, result["userId"], "Nn")
 
     entries = []
@@ -996,12 +999,15 @@ def cmd_channels(self, channel, feedback, nick, host, msg):
             if not owner:
                 continue
             flags.append("invisible")
+        away = cycle.remaining(self, chan)
         if self.sql.sqlite_is_channel_suspended(chan):
             flags.append("🔒suspended")
+        elif away is not None:
+            flags.append(f"🔄cycling, back in {_duration(away)}")
         else:
             on_channel = chan.lower() in joined_lower
             if not on_channel:
-                flags.append("❌offline")
+                flags.append("⛔banned" if chan.lower() in banned else "❌offline")
             else:
                 # 3) e op doar dacă e pe canal
                 if not self.user_is_op(self.nickname, chan):
@@ -1167,21 +1173,71 @@ def cmd_restart(self, channel, feedback, nick, host, msg):
     self.restart("🔁 Restart by command")
 
 
+def _duration(seconds):
+    minutes, seconds = divmod(int(seconds), 60)
+    return f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+
+
 def cmd_cycle(self, channel, feedback, nick, host, msg):
     if channel.lower() == self.nickname.lower():
         if self.get_logged_in_user_by_host(self.get_hostname(nick, host, 0)):
-            self.send_message(feedback, f"⚠️ Usage: {config.char}cycle <#channel>")
+            self.send_message(feedback, f"⚠️ Usage: {config.char}cycle <#channel> [seconds|reason]")
         return
     result = self.check_command_access(channel, nick, host, '9', feedback)
     if not result:
         return
-    sql_instance = result['sql']
-    checkIfValid = sql_instance.sqlite_validchan(channel)
-    if checkIfValid:
-        if channel.lower() in (c.lower() for c in self.channels):
-            self.part(channel, "Be back in 3 seconds")
-            self.addChannelToPendingList(channel, f'cycle command by {nick}')
-            self._schedule_rejoin(channel)
+    me = self.nickname.lower()
+    name = next((r[0] for r in list(self.channel_details) if r[0].lower() == channel.lower() and r[1].lower() == me), None)
+    if not name:
+        self.send_message(feedback, f"I am not on {channel}.")
+        return
+    text = (msg or "").strip()
+    first = text.split()[0] if text else ""
+    if first.isdigit():
+        seconds = int(first)
+        if seconds > cycle.LONGEST:
+            self.send_message(feedback, f"At most {cycle.LONGEST} seconds: I will be back in {_duration(cycle.LONGEST)}.")
+        seconds = cycle.start(self, name, seconds)
+        if str(feedback).lower() != name.lower():
+            self.send_message(feedback, f"I leave {name} and come back in {_duration(seconds)}. {config.char}join {name} brings me back now.")
+    else:
+        cycle.start(self, name, cycle.QUICK, text[:200] or None)
+
+
+def cmd_join(self, channel, feedback, nick, host, msg):
+    if not self.check_command_access(channel, nick, host, '130', feedback):
+        return
+    target = next((w for w in [channel, *(msg or "").split()] if w.startswith("#")), None)
+    if not target:
+        self.send_message(feedback, f"⚠️ Usage: {config.char}join <#channel>")
+        return
+    name = self.sql.sqlite_find_channel_case_insensitive(self.botId, target)
+    if not name:
+        self.send_message(feedback, f"{target} is not one of my channels. To add it: {config.char}addchan {target}")
+        return
+    if self.sql.sqlite_is_channel_suspended(name) is False and self.sql.sqlite_select(
+            "SELECT 1 FROM CHANNELS WHERE channelName COLLATE NOCASE = ? AND status > 1", (name,)):
+        self.send_message(feedback, f"{name} was suspended with a command; it stays so.")
+        return
+    me = self.nickname.lower()
+    if any(r[0].lower() == name.lower() and r[1].lower() == me for r in list(self.channel_details)):
+        self.send_message(feedback, f"I am already on {name}.")
+        return
+    was = []
+    if cycle.cancel(self, name):
+        was.append("cycle stopped")
+    for store in (getattr(self, "banned_channels", set()), getattr(self, "_ban_retry_active", set())):
+        for c in [c for c in store if c.lower() == name.lower()]:
+            store.discard(c)
+            was.append("was refused before")
+    self.rejoin_pending.pop(name, None)
+    if self.sql.sqlite_is_channel_suspended(name):
+        was.append("suspended by me; lifted once I am in")
+    if not any(c.lower() == name.lower() for c in self.channels):
+        self.channels.append(name)
+    undernet_tools.forced(self, name, feedback)
+    self.join_channel(name)
+    self.send_message(feedback, " ; ".join([f"Joining {name}", *dict.fromkeys(was)]))
 
 
 def cmd_rehash(self, channel, feedback, nick, host, msg):

@@ -81,8 +81,8 @@ def _ask_x(state, bot, channel, what, text):
 
 
 def _need_op(state, bot, channel):
-    rows = modules.rows_of(bot, channel)
-    if not any(r[1].lower() == bot.nickname.lower() for r in rows) or not any(r[1].lower() == "x" for r in rows):
+    # X gives op also when it is not on the channel
+    if not any(r[1].lower() == bot.nickname.lower() for r in modules.rows_of(bot, channel)):
         return
     if bot._has_channel_op(channel):
         state.asked.pop((channel.lower(), "op"), None)
@@ -99,8 +99,29 @@ def _join(bot, channel):
     bot.join(channel)
 
 
+def _forced(state):
+    """channel -> (when, where to answer): !join asks X even without xtools. Made here: a State kept from before has none."""
+    return state.__dict__.setdefault("forced", {})
+
+
+def forced(bot, channel, feedback):
+    """!join was given: if the server refuses, ask X at once, with or without xtools, and say so."""
+    state = state_of(bot)
+    _forced(state)[channel.lower()] = (time.monotonic(), feedback)
+    for what in ("unban", "invite"):
+        state.asked.pop((channel.lower(), what), None)
+
+
 def _cannot_join(state, bot, channel, what):
-    if not settings.get(bot, channel, "xtools") or not logged_in(bot):
+    when, feedback = _forced(state).get(channel.lower(), (float("-inf"), None))
+    forced = time.monotonic() - when < 120
+    if feedback is not None and forced:
+        _forced(state)[channel.lower()] = (when, None)  # told once
+        why = "I am banned there" if what == "unban" else "it is closed to me (invite only, key or full)"
+        bot.send_message(feedback, f"I cannot join {channel}: {why}. " + (
+            f"Asking X for {'an unban' if what == 'unban' else 'an invite'}." if logged_in(bot)
+            else "I am not logged in to X, so it cannot help."))
+    if not (settings.get(bot, channel, "xtools") or forced) or not logged_in(bot):
         return
     if what == "unban":
         if _ask_x(state, bot, channel, what, f"unban {channel} {_own_mask(bot)}"):
@@ -111,7 +132,8 @@ def _cannot_join(state, bot, channel, what):
 
 def _invited(bot, user, channel):
     nick, _, host = user
-    if nick.lower() == "x" and host.lower().endswith("undernet.org") and settings.get(bot, channel, "xtools"):
+    forced = time.monotonic() - _forced(state_of(bot)).get(channel.lower(), (float("-inf"), None))[0] < 120
+    if nick.lower() == "x" and host.lower().endswith("undernet.org") and (settings.get(bot, channel, "xtools") or forced):
         reactor.callLater(0, _join, bot, channel)
 
 
@@ -214,6 +236,7 @@ def before(bot, command, user, params):
     elif command == "INVITE" and user and len(params) > 1:
         _invited(bot, user, params[1])
     elif command == "JOIN" and user and params and user[0].lower() == bot.nickname.lower():
+        _forced(state).pop(params[0].lower(), None)
         for what in ("unban", "invite"):
             state.asked.pop((params[0].lower(), what), None)
     elif command == "355":
