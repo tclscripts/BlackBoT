@@ -81,6 +81,7 @@ class EnvironmentConfig:
             'nickserv_nick': 'NickServ',
             'nickserv_botnick': 'BlackBoT',
             'nickserv_password': '',
+            'nickserv_sasl': False,  # log in to NickServ with SASL, before the connection is complete
 
             # QuakeNet Q Authentication
             'quakenet_auth_enabled': False,
@@ -103,6 +104,7 @@ class EnvironmentConfig:
 
             # Hostname Format
             'default_hostname': 1,
+            'login_mode': 'password',  # 'password': users log in with auth; 'host': the saved host is enough
 
             # Authentication & Access
             'multiple_logins': 1,
@@ -228,6 +230,8 @@ class EnvironmentConfig:
             'BLACKBOT_NICKSERV_PASSWORD': 'nickserv_password',
             'BLACKBOT_CHANNELS': 'channels',
             'BLACKBOT_DEFAULT_HOSTNAME': 'default_hostname',
+            'BLACKBOT_LOGIN_MODE': 'login_mode',
+            'BLACKBOT_NICKSERV_SASL': 'nickserv_sasl',
             'BLACKBOT_MULTIPLE_LOGINS': 'multiple_logins',
             'BLACKBOT_AUTO_DEAUTH_TIME': 'autoDeauthTime',
             'BLACKBOT_MAX_ATTEMPT_REJOIN': 'maxAttemptRejoin',
@@ -295,6 +299,8 @@ class EnvironmentConfig:
             'BLACKBOT_AUTH_TIMEOUT_SECONDS': 'auth_timeout_seconds',
             'BLACKBOT_CHANNELS': 'channels',
             'BLACKBOT_DEFAULT_HOSTNAME': 'default_hostname',
+            'BLACKBOT_LOGIN_MODE': 'login_mode',
+            'BLACKBOT_NICKSERV_SASL': 'nickserv_sasl',
             'BLACKBOT_MULTIPLE_LOGINS': 'multiple_logins',
             'BLACKBOT_AUTO_DEAUTH_TIME': 'autoDeauthTime',
             'BLACKBOT_MAX_ATTEMPT_REJOIN': 'maxAttemptRejoin',
@@ -334,7 +340,7 @@ class EnvironmentConfig:
         boolean_keys = [
             'autoUpdateEnabled', 'nickserv_login_enabled', 'require_nickserv_ident',
             'monitor_status', 'dcc_allow_unauthed', 'botlink_autoconnect_global', 'ssl_use', 'quakenet_auth_enabled',
-            'undernet_auth_enabled'
+            'undernet_auth_enabled', 'nickserv_sasl'
         ]
         if key in boolean_keys:
             return value.lower() in ['true', '1', 'yes', 'on']

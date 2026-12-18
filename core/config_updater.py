@@ -67,6 +67,8 @@ DEFAULT_CONFIG = {
     'channels': (['#BT'], 'Channels to join'),
     'user_modes': ('+x', 'User modes on connect'),
     'default_hostname': (1, 'Hostname format'),
+    'login_mode': ('password', 'User login: password or host'),
+    'nickserv_sasl': (False, 'NickServ login with SASL'),
 
     # --- Access & Security ---
     'multiple_logins': (1, 'Allow multiple logins'),

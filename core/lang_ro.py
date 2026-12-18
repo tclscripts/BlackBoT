@@ -56,6 +56,20 @@ TEXTS = {
     "manual: {}": "manual: {}",
     "I have no op on {c}.": "Nu am op pe {}.",
     "I am not on {}.": "Nu sunt pe {}.",
+    "New users are saved as {} (type {n}); users log in with a password (auth).":
+        "Userii noi sunt salvati ca {} (tipul {}); userii se logheaza cu parola (auth).",
+    "New users are saved as {} (type {n}); users log in by host, without a password.":
+        "Userii noi sunt salvati ca {} (tipul {}); userii sunt recunoscuti dupa host, fara parola.",
+    "Host types: {}": "Tipuri de host: {}",
+    "Change: {} hostmask <1-4>": "Schimbi: {} hostmask <1-4>",
+    "New users are saved as {}. Users added before keep their hosts.":
+        "Userii noi sunt salvati ca {}. Userii adaugati inainte isi pastreaza hosturile.",
+    "New users are saved as {}. Users saved so get access only while they are logged in to the network's service (NickServ, X or Q) with an account of the same name. Users added before keep their hosts.":
+        "Userii noi sunt salvati ca {}. Userii salvati asa au acces doar cat sunt logati la serviciul retelei (NickServ, X sau Q) cu un cont cu acelasi nume. Userii adaugati inainte isi pastreaza hosturile.",
+    "Users are listened to as soon as their host fits, without a password. Who has the same host has the same access: use it with hosts of type 2 or 3.":
+        "Userii sunt ascultati imediat ce hostul se potriveste, fara parola. Cine are acelasi host are acelasi access: foloseste-l cu hosturi de tipul 2 sau 3.",
+    "Users log in with their password (auth), or by themselves when I see them on a channel from a saved host after they set a password.":
+        "Userii se logheaza cu parola (auth), sau singuri cand ii vad pe un canal de pe un host salvat, dupa ce si-au pus parola.",
     "At most {n} seconds: I will be back in {}.": "Cel mult {} de secunde: revin in {}.",
     "I leave {c} and come back in {}. {} brings me back now.": "Ies de pe {} si revin in {}. {} ma aduce inapoi acum.",
     "{c} is not one of my channels. To add it: {}": "{} nu e printre canalele mele. Ca sa-l adaugi: {}",

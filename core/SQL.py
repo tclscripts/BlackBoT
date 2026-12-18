@@ -1107,10 +1107,18 @@ class SQL:
                   AND ? LIKE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(h.hostname, '\\', '\\\\'), '%', '\\%'), '_', '\\_'),
                                              '*', '%'), '?', '_') ESCAPE '\\'
                     COLLATE NOCASE
+                  AND h.hostname NOT GLOB '*![*]@[*]'
                     LIMIT 1 \
                 """
+        # nick!*@* (and *!*@*) fit anybody with the nick: those wait for the network's service, see core/user_login.py
         rows = self.sqlite_select(query, (botId, full))
         return rows[0] if rows else None
+
+    def sqlite_account_users(self, botId, nickname):
+        """The users saved as nick!*@* for this nick: (id, username)."""
+        return [tuple(r) for r in self.sqlite_select(
+            "SELECT u.id, u.username FROM USERS u JOIN USERSHOSTNAMES h ON h.userId = u.id AND h.botId = u.botId "
+            "WHERE u.botId = ? AND h.hostname = ? COLLATE NOCASE", (botId, f"{nickname}!*@*"))]
 
     # host for user exists
     def sqlite_check_user_host_exists(self, botId, userId, hostname):

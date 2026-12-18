@@ -207,6 +207,51 @@ def cmd_away(request):
     return request.say(f"✅ I am away: {text}" if text else "✅ I am not away any more.")
 
 
+def _login_choices(words):
+    """1-4 and password|host among the words of hello or botset: (kind or None, login or None, the rest)."""
+    from core import user_login
+    number = login = None
+    rest = []
+    for word in words:
+        low = word.lower().lstrip("-")
+        if low.isdigit() and int(low) in user_login.KINDS:
+            number = int(low)
+        elif low in ("password", "pass", "auth"):
+            login = "password"
+        elif low in ("host", "noauth", "nopass"):
+            login = "host"
+        else:
+            rest.append(word)
+    return number, login, rest
+
+
+@command(needs_channel=False)
+def cmd_botset(request):
+    from core import user_login
+    bot, args = request.bot, [a.lower() for a in request.args]
+    kinds = " ; ".join(f"{n} {m}" for n, m in user_login.KINDS.items())
+    if not args:
+        return request.say(user_login.describe(bot), f"Host types: {kinds}",
+                           f"Change: {config.char}botset hostmask <1-4> ; {config.char}botset login <password|host>")
+    if args[0] in ("hostmask", "host", "mask") and len(args) > 1 and args[1].isdigit() \
+            and int(args[1]) in user_login.KINDS:
+        user_login.choose(bot, "hostmask", int(args[1]))
+        extra = " Users saved so get access only while they are logged in to the network's service " \
+                "(NickServ, X or Q) with an account of the same name." if args[1] == "4" else ""
+        logger.info(f"hostmask set to {args[1]} by {request.handle}")
+        return request.say(f"✅ New users are saved as {user_login.KINDS[int(args[1])]}.{extra} "
+                           "Users added before keep their hosts.")
+    if args[0] == "login" and len(args) > 1 and args[1] in user_login.MODES:
+        user_login.choose(bot, "login", args[1])
+        logger.info(f"login set to {args[1]} by {request.handle}")
+        if args[1] == "host":
+            return request.say("✅ Users are listened to as soon as their host fits, without a password. "
+                               "Who has the same host has the same access: use it with hosts of type 2 or 3.")
+        return request.say("✅ Users log in with their password (auth), or by themselves when I see them on a channel "
+                           "from a saved host after they set a password.")
+    return request.say(f"Usage: {config.char}botset [hostmask <1-4>|login <password|host>] ; host types: {kinds}")
+
+
 @command(needs_args=True)
 def cmd_purge(request):
     from core.commands import remove_channel

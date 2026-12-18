@@ -22,13 +22,17 @@ command_groups = {
     'account': ['hello', 'auth', 'deauth', 'pass', 'newpass', 'myset'],
     'channels': ['cp', 'link', 'enable', 'disable'],
     'tools': ['check', 'vote', 'note', 'alias', 'user', 'dns', 'ping', 'asn', 'version'],
-    'system': ['status', 'uptime', 'nick', 'away', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
+    'system': ['status', 'uptime', 'nick', 'away', 'botset', 'update', 'restart', 'rehash', 'jump', 'die', 'chat', 'botlink',
             'listplugins', 'plugininfo', 'loadplugin', 'unloadplugin', 'reloadplugin'],
 }
 
 command_definitions = [
     {'name': 'hello',
-     'description': 'Send a private greeting to the owner when the bot is fresh/just started.\nUsage: !hello',
+     'description': 'Become the owner of a new bot, before anybody else does.\nUsage: hello [1-4] [password|host]\n'
+                    'Examples:\n  /msg <bot> hello\n  /msg <bot> hello 3 host\n'
+                    'Notes: The number is the type of host saved for users: 1 *!*@host, 2 *!ident@host, 3 nick!ident@host, '
+                    '4 nick!*@* while logged in to NickServ, X or Q with an account of that name. password: users log in with '
+                    'auth; host: their host is enough. Without them the .env of the bot decides; botset changes them later.',
      'flags': '-', 'id': '1'},
 
     {'name': 'addchan',
@@ -115,7 +119,7 @@ command_definitions = [
      'flags': '-', 'id': '20'},
 
     {'name': 'add',
-     'description': 'Give access on the channel to users who are on it.\nUsage: !add <voice|op|admin|manager|master|owner> <nick> [nick] ...\nExamples:\n  !add op nick\nNotes: A level below your own. owner and master are for all channels, the others for this one. A master has every command of the channels, but not those of the owners, such as die, restart or rehash.',
+     'description': 'Give access on the channel to users who are on it.\nUsage: !add <voice|op|admin|manager|master|owner> <nick> [nick] ... [-1|-2|-3|-4]\nExamples:\n  !add op nick\n  !add op nick -4 : by the nick, while logged in to the service of the network\nNotes: The number is the type of host (see botset); without it the choice of the bot is used. A level below your own. owner and master are for all channels, the others for this one. A master has every command of the channels, but not those of the owners, such as die, restart or rehash.',
      'flags': 'NnmMA', 'id': '21'},
 
     {'name': 'userlist',
@@ -449,6 +453,11 @@ _add(129, 'purge', 'NnmM', 'Make me leave a channel for good and forget its user
 _add(130, 'join', 'Nnm', 'Join one of my channels now: also during a cycle, after a ban, or when I suspended it myself.\n'
      'Usage: !join <#channel>\nNotes: When I am banned or the channel is closed and I am logged in to X, I ask X for an unban '
      'or an invite. Once I am in, the suspension that I gave the channel myself is lifted; one given with a command stays.')
+_add(131, 'botset', 'Nn', 'How the bot knows its users: the type of host saved for new users, and whether they need a password.\n'
+     'Usage: !botset [hostmask <1-4>|login <password|host>]\nExamples:\n  !botset\n  !botset hostmask 3\n'
+     '  !botset login host\nNotes: Host types: 1 *!*@host, 2 *!ident@host, 3 nick!ident@host, 4 nick!*@* only while the user '
+     'is logged in to NickServ, X or Q with an account of that name. login host: users are listened to as soon as their host '
+     'fits, without auth. Users added before keep their hosts.')
 for _command in command_definitions:
     if _command['name'] in command_groups['channel'] + command_groups['bans'] + command_groups['settings'] \
             + command_groups['protections'] + command_groups['users'] + command_groups['automatic'] + command_groups['queue'] + ['vote', 'enable', 'disable'] \

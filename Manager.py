@@ -51,6 +51,47 @@ def print_info(text: str):
 def print_question(text: str):
     return input(f"{Colors.CYAN}❓ {text}{Colors.END}")
 
+
+def ask_yes(question: str, default: bool) -> bool:
+    answer = print_question(f"{question} [{'Y/n' if default else 'y/N'}]: ").strip().lower()
+    return default if not answer else answer.startswith('y')
+
+
+def ask_password(label: str) -> str:
+    """A password typed twice, without showing it. Empty: none."""
+    import getpass
+    while True:
+        first = getpass.getpass(f"{Colors.CYAN}▶ {label}: {Colors.END}")
+        if not first:
+            return ""
+        if getpass.getpass(f"{Colors.CYAN}▶ {label} again: {Colors.END}") == first:
+            return first
+        print_error("The two passwords differ, try again (Enter for none)")
+
+
+# The networks offered when a bot is created: servers, the login service and what suits its users.
+NETWORKS = {
+    "libera": {"name": "Libera.Chat", "servers": "irc.libera.chat", "ssl": True, "service": "nickserv", "sasl": True,
+               "hostmask": 4, "modes": ""},
+    "oftc": {"name": "OFTC", "servers": "irc.oftc.net", "ssl": True, "service": "nickserv", "sasl": False,
+             "hostmask": 4, "modes": ""},
+    "undernet": {"name": "Undernet", "servers": "irc.undernet.org", "ssl": False, "service": "x", "hostmask": 1,
+                 "modes": "+x"},
+    "quakenet": {"name": "QuakeNet", "servers": "irc.quakenet.org", "ssl": False, "service": "q", "hostmask": 1,
+                 "modes": "+x"},
+    "rizon": {"name": "Rizon", "servers": "irc.rizon.net", "ssl": True, "service": "nickserv", "sasl": False,
+              "hostmask": 4, "modes": ""},
+    "dalnet": {"name": "DALnet", "servers": "irc.dal.net", "ssl": False, "service": "nickserv", "sasl": False,
+               "nickserv_nick": "NickServ@services.dal.net", "hostmask": 4, "modes": ""},
+    "efnet": {"name": "EFnet", "servers": "irc.efnet.org", "ssl": False, "service": "none", "hostmask": 2, "modes": ""},
+    "other": {"name": "Another network", "servers": "", "ssl": False, "service": "ask", "hostmask": 2, "modes": ""},
+}
+SERVICE_NAMES = {"nickserv": "NickServ", "x": "X", "q": "Q", "none": "services", "ask": "services"}
+HOST_KINDS = {1: "*!*@host          without the ident",
+              2: "*!ident@host      with the ident",
+              3: "nick!ident@host   with the nick and the ident",
+              4: "nick!*@*          by the nick, only while logged in to the service with an account of that name"}
+
 @dataclass
 class BotInstanceConfig:
     """Complete configuration for a BlackBoT instance"""
@@ -81,6 +122,13 @@ class BotInstanceConfig:
     # NickServ Authentication (Libera.Chat, OFTC, etc.)
     nickserv_enabled: bool = False
     nickserv_password: str = ""
+    nickserv_account: str = ""  # empty: the bot's nick
+    nickserv_nick: str = "NickServ"
+    nickserv_sasl: bool = False
+
+    # Users: the type of host saved for new users (1-4) and how they log in (password|host)
+    default_hostname: int = 2
+    login_mode: str = "password"
 
     # QuakeNet Q Authentication
     quakenet_auth_enabled: bool = False
@@ -197,11 +245,17 @@ class UnifiedBlackBotManager:
                 'version': '2.0',
                 'created': datetime.now().isoformat(),
                 'unified_manager': True,
-                'instances': {name: asdict(config) for name, config in self.instances.items()}
+                # the passwords stay only in the .env of each bot (mode 600)
+                'instances': {name: {k: ("" if k.endswith("_password") else v) for k, v in asdict(config).items()}
+                              for name, config in self.instances.items()}
             }
 
             with open(self.registry_file, 'w', encoding='utf-8') as f:
                 json.dump(registry_data, f, indent=2)
+            try:
+                os.chmod(self.registry_file, 0o600)
+            except OSError:
+                pass
 
         except Exception as e:
             print_error(f"Failed to save instances registry: {e}")
@@ -241,54 +295,39 @@ class UnifiedBlackBotManager:
             print()
 
             # Network Configuration
-            print(f"{Colors.BOLD}🌐 Network Configuration{Colors.END}")
-
-            # Show popular networks
-            self._show_popular_networks()
-
-            servers_input = print_question("IRC servers (comma-separated) [irc.libera.chat:6667]: ").strip()
+            print(f"{Colors.BOLD}🌐 Network{Colors.END}")
+            network = self._choose_network()
+            network_type = network["key"]
+            servers_input = print_question(f"IRC servers (comma-separated) [{network['servers']}]: ").strip()
+            servers_input = servers_input or network["servers"]
             if not servers_input:
-                servers_input = "irc.libera.chat:6667"
+                print_error("At least one server is needed")
+                return False
+            if network_type == "other":
+                network_type = self._detect_network_type([servers_input])
+                network = dict(NETWORKS.get(network_type, network), key=network_type, servers=servers_input)
+                if network_type != "other":
+                    print_info(f"Detected network: {network['name']}")
 
-            # Parse servers and normalize format
+            # Port and SSL
+            ssl_enabled = ask_yes("Use SSL/TLS?", network["ssl"])
+            port = 6697 if ssl_enabled else 6667
+            ssl_cert_file = ""
+            ssl_key_file = ""
+            if ssl_enabled:
+                print_success("SSL enabled (port 6697 unless a server names another one)")
+                if ask_yes("Use a client TLS certificate (CertFP)?", False):
+                    default_cert = f"instances/{name}/client_cert.pem"
+                    default_key = f"instances/{name}/client_key.pem"
+                    ssl_cert_file = print_question(f"Path to certificate file (.pem) [{default_cert}]: ").strip() or default_cert
+                    ssl_key_file = print_question(f"Path to private key file (.pem) [{default_key}]: ").strip() or default_key
+                    print_success(f"TLS client certificate configured: {ssl_cert_file}")
+
             servers = []
             for server in servers_input.split(','):
                 server = server.strip()
-                if ':' not in server:
-                    server = f"{server}:6667"
-                servers.append(server)
-
-            # Port and SSL
-            port = 6667
-            ssl_enabled = print_question("Enable SSL connection? [y/N]: ").lower().startswith('y')
-            ssl_cert_file = ""
-            ssl_key_file = ""
-
-            if ssl_enabled:
-                port = 6697
-                print_success("SSL enabled - will use secure connection (default port 6697)")
-
-                use_client_cert = print_question(
-                    "Use client TLS certificate (mutual TLS)? [y/N]: "
-                ).lower().startswith('y')
-
-                if use_client_cert:
-                    default_cert = f"instances/{name}/client_cert.pem"
-                    default_key = f"instances/{name}/client_key.pem"
-
-                    cert_input = print_question(
-                        f"Path to certificate file (.pem) [{default_cert}]: "
-                    ).strip()
-                    key_input = print_question(
-                        f"Path to private key file (.pem) [{default_key}]: "
-                    ).strip()
-
-                    ssl_cert_file = cert_input or default_cert
-                    ssl_key_file = key_input or default_key
-
-                    print_success(f"TLS client certificate configured: {ssl_cert_file}")
-                else:
-                    print_info("No client certificate configured (server-side TLS only)")
+                if server:
+                    servers.append(server if ':' in server else f"{server}:{port}")
 
             print()
 
@@ -304,150 +343,17 @@ class UnifiedBlackBotManager:
 
             print()
 
-            # Authentication
-            print(f"{Colors.BOLD}🔐 Authentication{Colors.END}")
-
-            # Detectare automată rețea din servers
-            network_type = self._detect_network_type(servers)
-            print_info(f"Detected network: {network_type}")
-
-            # Inițializare variabile
-            auth_method = "none"
-            nickserv_enabled = False
-            nickserv_password = ""
-            quakenet_auth_enabled = False
-            quakenet_username = ""
-            quakenet_password = ""
-            undernet_auth_enabled = False
-            undernet_username = ""
-            undernet_password = ""
-
-            # Oferă opțiuni de autentificare bazate pe rețea
-            if network_type == "quakenet":
-                print()
-                print(f"{Colors.CYAN}QuakeNet uses Q for authentication{Colors.END}")
-                print()
-
-                use_auth = print_question("Enable QuakeNet Q authentication? [y/N]: ").lower().startswith('y')
-
-                if use_auth:
-                    # Credentials
-                    quakenet_username = print_question("Q username: ").strip()
-                    if quakenet_username:
-                        import getpass
-                        quakenet_password = getpass.getpass(f"{Colors.CYAN}▶ Q password: {Colors.END}")
-
-                        if quakenet_password:
-                            quakenet_auth_enabled = True
-                            auth_method = 'q'
-                            print_success(f"QuakeNet Q authentication configured")
-                            print_info(f"Username: {quakenet_username}")
-                        else:
-                            print_warning("No password provided - authentication disabled")
-                    else:
-                        print_warning("No username provided - authentication disabled")
-                else:
-                    print_info("No authentication configured")
-
-            elif network_type == "undernet":
-                print()
-                print(f"{Colors.CYAN}Undernet uses X for authentication{Colors.END}")
-                print()
-
-                use_auth = print_question("Enable Undernet X authentication? [y/N]: ").lower().startswith('y')
-
-                if use_auth:
-                    # Credentials
-                    undernet_username = print_question("X username: ").strip()
-                    if undernet_username:
-                        import getpass
-                        undernet_password = getpass.getpass(f"{Colors.CYAN}▶ X password: {Colors.END}")
-
-                        if undernet_password:
-                            undernet_auth_enabled = True
-                            auth_method = 'x'
-                            print_success(f"Undernet X authentication configured")
-                            print_info(f"Username: {undernet_username}")
-                        else:
-                            print_warning("No password provided - authentication disabled")
-                    else:
-                        print_warning("No username provided - authentication disabled")
-                else:
-                    print_info("No authentication configured")
-
-            elif network_type in ["libera", "freenode", "oftc"]:
-                print()
-                print(f"{Colors.CYAN}{network_type.capitalize()} uses NickServ for authentication{Colors.END}")
-                print()
-
-                nickserv_enabled = print_question("Enable NickServ authentication? [y/N]: ").lower().startswith('y')
-
-                if nickserv_enabled:
-                    import getpass
-                    nickserv_password = getpass.getpass(f"{Colors.CYAN}▶ NickServ password: {Colors.END}")
-                    if nickserv_password:
-                        auth_method = "nickserv"
-                        print_success("NickServ authentication configured")
-                    else:
-                        print_warning("No password provided - authentication disabled")
-                        nickserv_enabled = False
-                else:
-                    print_info("No authentication configured")
-
-            else:
-                # Rețea necunoscută - oferă toate opțiunile
-                print()
-                print(f"{Colors.CYAN}Authentication options:{Colors.END}")
-                print("  1. None - No authentication")
-                print("  2. NickServ - For Libera.Chat, OFTC, etc.")
-                print("  3. QuakeNet Q - For QuakeNet")
-                print("  4. Undernet X - For Undernet")
-                print()
-
-                auth_choice = print_question("Choose authentication [1-4, default=1]: ").strip()
-
-                if auth_choice == "2":
-                    # NickServ
-                    import getpass
-                    nickserv_password = getpass.getpass(f"{Colors.CYAN}▶ NickServ password: {Colors.END}")
-                    if nickserv_password:
-                        nickserv_enabled = True
-                        auth_method = "nickserv"
-                        print_success("NickServ authentication configured")
-
-                elif auth_choice == "3":
-                    # QuakeNet Q
-                    quakenet_username = print_question("Q username: ").strip()
-                    if quakenet_username:
-                        import getpass
-                        quakenet_password = getpass.getpass(f"{Colors.CYAN}▶ Q password: {Colors.END}")
-
-                        if quakenet_password:
-                            quakenet_auth_enabled = True
-                            auth_method = 'q'
-                            print_success("QuakeNet Q authentication configured")
-
-                elif auth_choice == "4":
-                    # Undernet X
-                    undernet_username = print_question("X username: ").strip()
-                    if undernet_username:
-                        import getpass
-                        undernet_password = getpass.getpass(f"{Colors.CYAN}▶ X password: {Colors.END}")
-
-                        if undernet_password:
-                            undernet_auth_enabled = True
-                            auth_method = 'x'
-                            print_success("Undernet X authentication configured")
-                else:
-                    print_info("No authentication configured")
-
+            # Authentication of the bot to the network's service
+            print(f"{Colors.BOLD}🔐 Login of the bot to {SERVICE_NAMES[network['service']]}{Colors.END}")
+            login = self._ask_service_login(network, nickname)
+            auth_method = login["auth_method"]
             print()
 
             # User Modes Configuration
             print(f"{Colors.BOLD}🎭 User Modes{Colors.END}")
 
             # Auto-suggest modes bazat pe rețea
-            suggested_modes = ""
+            suggested_modes = network.get("modes", "")
             if network_type == "undernet":
                 suggested_modes = "+x"
                 print_info("Undernet recommendation: +x (hide your IP address)")
@@ -482,6 +388,11 @@ class UnifiedBlackBotManager:
             else:
                 print_info("No user modes will be set")
 
+            print()
+
+            # Users of the bot
+            print(f"{Colors.BOLD}👥 Users{Colors.END}")
+            default_hostname, login_mode = self._ask_users(network)
             print()
 
             # Advanced Configuration
@@ -567,14 +478,19 @@ class UnifiedBlackBotManager:
                 ssl_enabled=ssl_enabled,
                 channels=channels,
                 auth_method=auth_method,
-                nickserv_enabled=nickserv_enabled,
-                nickserv_password=nickserv_password,
-                quakenet_auth_enabled=quakenet_auth_enabled,
-                quakenet_username=quakenet_username,
-                quakenet_password=quakenet_password,
-                undernet_auth_enabled=undernet_auth_enabled,
-                undernet_username=undernet_username,
-                undernet_password=undernet_password,
+                nickserv_enabled=login["nickserv_enabled"],
+                nickserv_password=login["nickserv_password"],
+                nickserv_account=login["nickserv_account"],
+                nickserv_nick=login["nickserv_nick"],
+                nickserv_sasl=login["nickserv_sasl"],
+                quakenet_auth_enabled=login["quakenet_auth_enabled"],
+                quakenet_username=login["quakenet_username"],
+                quakenet_password=login["quakenet_password"],
+                undernet_auth_enabled=login["undernet_auth_enabled"],
+                undernet_username=login["undernet_username"],
+                undernet_password=login["undernet_password"],
+                default_hostname=default_hostname,
+                login_mode=login_mode,
                 user_modes=user_modes,
                 environment=environment,
                 dcc_port=dcc_port,
@@ -612,6 +528,92 @@ class UnifiedBlackBotManager:
         except Exception as e:
             print_error(f"Error creating instance: {e}")
             return False
+
+    def _choose_network(self) -> dict:
+        keys = list(NETWORKS)
+        for i, key in enumerate(keys, 1):
+            net = NETWORKS[key]
+            service = {"nickserv": "NickServ" + (" + SASL" if net.get("sasl") else ""), "x": "X", "q": "Q",
+                       "none": "no login service", "ask": "servers of your choice"}[net["service"]]
+            where = f"{net['servers']}  " if net["servers"] else ""
+            print(f"  {i}. {Colors.CYAN}{net['name']}{Colors.END}  {where}({service})")
+        while True:
+            choice = print_question(f"Choose the network [1-{len(keys)}, default=1]: ").strip() or "1"
+            if choice.isdigit() and 1 <= int(choice) <= len(keys):
+                key = keys[int(choice) - 1]
+                return dict(NETWORKS[key], key=key)
+            print_warning("Choose one of the numbers")
+
+    def _ask_service_login(self, network: dict, nickname: str) -> dict:
+        """How the bot logs in to NickServ, X or Q. The passwords are typed twice and never shown."""
+        login = {"auth_method": "none", "nickserv_enabled": False, "nickserv_password": "", "nickserv_account": "",
+                 "nickserv_nick": network.get("nickserv_nick", "NickServ"), "nickserv_sasl": False,
+                 "quakenet_auth_enabled": False, "quakenet_username": "", "quakenet_password": "",
+                 "undernet_auth_enabled": False, "undernet_username": "", "undernet_password": ""}
+        service = network["service"]
+        if service == "ask":
+            print("  1. None\n  2. NickServ\n  3. QuakeNet Q\n  4. Undernet X")
+            service = {"2": "nickserv", "3": "q", "4": "x"}.get(
+                print_question("Login service [1-4, default=1]: ").strip(), "none")
+            if service == "nickserv":
+                login["nickserv_nick"] = print_question("Service nick [NickServ]: ").strip() or "NickServ"
+        if service == "none":
+            print_info("The bot will not log in to a service")
+            return login
+        name = SERVICE_NAMES[service]
+        why = "its nick must be registered there" if service == "nickserv" else "it needs a username there"
+        if not ask_yes(f"Should the bot log in to {name}? ({why})", True):
+            print_info("No login configured")
+            return login
+        if service == "nickserv":
+            account = print_question(f"NickServ account [{nickname}]: ").strip() or nickname
+            password = ask_password("NickServ password")
+            if not password:
+                print_warning("No password: the bot will not log in")
+                return login
+            sasl = ask_yes("Log in with SASL, before joining anything? (best where the network offers it)",
+                           bool(network.get("sasl")))
+            login.update(auth_method="nickserv", nickserv_enabled=True, nickserv_password=password,
+                         nickserv_account=account, nickserv_sasl=sasl)
+            print_success(f"NickServ login as {account}" + (" with SASL" if sasl else " with IDENTIFY")
+                          + "; the bot also takes its nick back with GHOST when somebody has it")
+            return login
+        username = print_question(f"{name} username: ").strip()
+        password = ask_password(f"{name} password") if username else ""
+        if not (username and password):
+            print_warning("No username or password: the bot will not log in")
+            return login
+        prefix = "quakenet" if service == "q" else "undernet"
+        login.update({"auth_method": service, f"{prefix}_auth_enabled": True, f"{prefix}_username": username,
+                      f"{prefix}_password": password})
+        print_success(f"{name} login as {username}")
+        return login
+
+    def _ask_users(self, network: dict):
+        """The type of host saved for new users, and whether they log in with a password."""
+        best = network.get("hostmask", 2)
+        has_accounts = network["service"] in ("nickserv", "x", "q", "ask")
+        print("Host saved for new users (owners can change it later with !botset):")
+        for number, text in HOST_KINDS.items():
+            if number == 4 and not has_accounts:
+                continue
+            mark = f"  {Colors.GREEN}← recommended here{Colors.END}" if number == best else ""
+            print(f"  {number}. {text}{mark}")
+        if network["service"] in ("x", "q"):
+            print_info("With +x the host is <account>.users.<network>, so type 1 follows the user's account")
+        choice = print_question(f"Choose [1-4, default={best}]: ").strip()
+        number = int(choice) if choice.isdigit() and int(choice) in HOST_KINDS else best
+        if number == 4 and not has_accounts:
+            number = 2
+        print()
+        print("How users log in:")
+        print("  1. With a password: pass once, then auth (or by themselves from a saved host)  ← safest")
+        print("  2. By host only: no password, the saved host is enough")
+        mode = "host" if print_question("Choose [1-2, default=1]: ").strip() == "2" else "password"
+        if mode == "host" and number == 1:
+            print_warning("Type 1 with login by host: everybody from that host has the user's access")
+        print_success(f"New users: {HOST_KINDS[number].split()[0]} ; login: {mode}")
+        return number, mode
 
     def _show_popular_networks(self):
         """Show popular IRC networks for reference"""
@@ -651,6 +653,8 @@ class UnifiedBlackBotManager:
             return 'oftc'
         elif 'rizon' in servers_lower:
             return 'rizon'
+        elif 'dal.net' in servers_lower or 'dalnet' in servers_lower:
+            return 'dalnet'
         elif 'efnet' in servers_lower:
             return 'efnet'
         else:
@@ -971,8 +975,10 @@ BLACKBOT_CHANNELS={channels_str}
 
 # NickServ Authentication (Libera.Chat, OFTC, etc.)
 BLACKBOT_NICKSERV_ENABLED={str(config.nickserv_enabled).lower()}
-BLACKBOT_NICKSERV_NICK=NickServ
-BLACKBOT_NICKSERV_BOTNICK={config.nickname}
+BLACKBOT_NICKSERV_NICK={config.nickserv_nick or "NickServ"}
+BLACKBOT_NICKSERV_BOTNICK={config.nickserv_account or config.nickname}
+# SASL logs in before the connection is complete (Libera.Chat); without it the bot sends IDENTIFY
+BLACKBOT_NICKSERV_SASL={str(config.nickserv_sasl).lower()}
 """
 
         # ✅ ÎNTOTDEAUNA scrie parola (goală sau completată)
@@ -1090,8 +1096,11 @@ BLACKBOT_MULTIPLE_LOGINS=1
 BLACKBOT_AUTO_DEAUTH_TIME=1
 BLACKBOT_MAX_ATTEMPT_REJOIN=5
 
-# Hostname format (1-5, see documentation)
-BLACKBOT_DEFAULT_HOSTNAME=2
+# Users: the host saved for new users: 1 *!*@host, 2 *!ident@host, 3 nick!ident@host,
+# 4 nick!*@* only while logged in to NickServ/X/Q with an account of that name. Owners change it with !botset.
+BLACKBOT_DEFAULT_HOSTNAME={config.default_hostname}
+# password: users log in with auth; host: the saved host is enough
+BLACKBOT_LOGIN_MODE={config.login_mode}
 
 # ═══════════════════════════════════════════════════════════════════
 # Instance-Specific Files (Auto-Generated)
@@ -1952,10 +1961,12 @@ def show_advanced_menu(manager: UnifiedBlackBotManager):
         print("  4. 🔄 Reload instance configurations")
         print("  5. 🧪 Test instance connectivity")
         print("  6. 📝 View instance logs")
-        print("  7. 🔙 Back to main menu")
+        print("  7. 👥 Users and login (host type, password)")
+        print("  8. 🔐 Login of the bot to NickServ, X or Q")
+        print("  9. 🔙 Back to main menu")
 
         try:
-            choice = input(f"\n{Colors.CYAN}Choose option [1-7]: {Colors.END}").strip()
+            choice = input(f"\n{Colors.CYAN}Choose option [1-9]: {Colors.END}").strip()
 
             if choice == "1":
                 edit_instance_config(manager)
@@ -1971,6 +1982,10 @@ def show_advanced_menu(manager: UnifiedBlackBotManager):
             elif choice == "6":
                 view_instance_logs(manager)
             elif choice == "7":
+                edit_users_and_login(manager)
+            elif choice == "8":
+                edit_service_login(manager)
+            elif choice == "9":
                 break
             else:
                 print_warning("Invalid choice")
@@ -1978,8 +1993,101 @@ def show_advanced_menu(manager: UnifiedBlackBotManager):
         except KeyboardInterrupt:
             break
 
-        if choice != "7":
+        if choice != "9":
             input(f"\n{Colors.CYAN}Press Enter to continue...{Colors.END}")
+
+def _pick_instance(manager: UnifiedBlackBotManager, action: str):
+    available = list(manager.instances.keys())
+    if not available:
+        print_info("No instances available")
+        return None
+    for i, name in enumerate(available, 1):
+        print(f"  {i}. {name}")
+    choice = print_question(f"Choose instance to {action} [1-{len(available)}]: ").strip()
+    if choice.isdigit() and 1 <= int(choice) <= len(available):
+        return available[int(choice) - 1]
+    print_warning("Operation cancelled")
+    return None
+
+
+def _read_env(env_file: Path) -> dict:
+    values = {}
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.lstrip().startswith("#"):
+            values[key.strip()] = value.strip()
+    return values
+
+
+def _set_env_values(env_file: Path, values: dict):
+    """Change these lines of the .env, or add them at the end; the rest stays as it was."""
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    left = dict(values)
+    for i, line in enumerate(lines):
+        key = line.partition("=")[0].strip()
+        if key in left and not line.lstrip().startswith("#"):
+            lines[i] = f"{key}={left.pop(key)}"
+    lines += [f"{key}={value}" for key, value in left.items()]
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.chmod(env_file, 0o600)
+
+
+def _network_of(env: dict) -> dict:
+    key = UnifiedBlackBotManager._detect_network_type(None, [env.get("BLACKBOT_SERVERS", "")])
+    return dict(NETWORKS.get(key, NETWORKS["other"]), key=key)
+
+
+def edit_users_and_login(manager: UnifiedBlackBotManager):
+    name = _pick_instance(manager, "change")
+    if not name:
+        return
+    config = manager.instances[name]
+    env_file = manager.base_dir / config.config_file
+    if not env_file.exists():
+        print_error("Configuration file not found")
+        return
+    env = _read_env(env_file)
+    print_info(f"Now: host type {env.get('BLACKBOT_DEFAULT_HOSTNAME', '1')}, login {env.get('BLACKBOT_LOGIN_MODE', 'password')}")
+    number, mode = manager._ask_users(_network_of(env))
+    _set_env_values(env_file, {"BLACKBOT_DEFAULT_HOSTNAME": number, "BLACKBOT_LOGIN_MODE": mode})
+    config.default_hostname, config.login_mode = number, mode
+    manager.save_instances()
+    print_success("Saved. It counts after a restart of the bot; an owner's !botset on IRC comes before it.")
+
+
+def edit_service_login(manager: UnifiedBlackBotManager):
+    name = _pick_instance(manager, "change")
+    if not name:
+        return
+    config = manager.instances[name]
+    env_file = manager.base_dir / config.config_file
+    if not env_file.exists():
+        print_error("Configuration file not found")
+        return
+    env = _read_env(env_file)
+    network = _network_of(env)
+    nickname = env.get("BLACKBOT_NICKNAME", config.nickname)
+    print_info(f"Network: {network['name']}")
+    login = manager._ask_service_login(network, nickname)
+    _set_env_values(env_file, {
+        "BLACKBOT_NICKSERV_ENABLED": str(login["nickserv_enabled"]).lower(),
+        "BLACKBOT_NICKSERV_NICK": login["nickserv_nick"] or "NickServ",
+        "BLACKBOT_NICKSERV_BOTNICK": login["nickserv_account"] or nickname,
+        "BLACKBOT_NICKSERV_PASSWORD": login["nickserv_password"],
+        "BLACKBOT_NICKSERV_SASL": str(login["nickserv_sasl"]).lower(),
+        "BLACKBOT_QUAKENET_AUTH_ENABLED": str(login["quakenet_auth_enabled"]).lower(),
+        "BLACKBOT_QUAKENET_USERNAME": login["quakenet_username"],
+        "BLACKBOT_QUAKENET_PASSWORD": login["quakenet_password"],
+        "BLACKBOT_UNDERNET_AUTH_ENABLED": str(login["undernet_auth_enabled"]).lower(),
+        "BLACKBOT_UNDERNET_USERNAME": login["undernet_username"],
+        "BLACKBOT_UNDERNET_PASSWORD": login["undernet_password"],
+    })
+    for key in ("nickserv_enabled", "nickserv_account", "nickserv_nick", "nickserv_sasl", "quakenet_auth_enabled",
+                "quakenet_username", "undernet_auth_enabled", "undernet_username", "auth_method"):
+        setattr(config, key, login[key])
+    manager.save_instances()
+    print_success("Saved. It counts after a restart of the bot.")
+
 
 def edit_instance_config(manager: UnifiedBlackBotManager):
     """Edit instance configuration"""

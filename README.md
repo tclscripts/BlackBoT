@@ -54,11 +54,14 @@ The manager asks a few questions. Press Enter to accept the value in brackets.
 | Instance name | A short name for this bot, such as `mybot`. Letters, digits and underscores. It names the bot's folder and is used in the commands below. |
 | Bot nickname | The nickname on IRC |
 | IRC username, real name | Shown in `/whois` |
-| IRC servers | For example `irc.undernet.org:6667`. Separate several servers with commas. |
-| Enable SSL connection | `y` for an encrypted connection. Then write the server with its TLS port, such as `irc.libera.chat:6697`. |
+| Network | Pick it from the list: Libera.Chat, OFTC, Undernet, QuakeNet, Rizon, DALnet, EFnet, or another network. The servers, TLS and the login service are then suggested for it. |
+| IRC servers | Enter keeps the network's server. Separate several servers with commas; a server without a port gets 6667, or 6697 with TLS. |
+| Use SSL/TLS | Suggested where the network offers it. A client certificate (CertFP) is optional. |
 | Channels | For example `#mychannel,#other` |
-| Authentication | The bot's account on the network: X on Undernet, Q on QuakeNet, NickServ elsewhere. Optional; see [Undernet: logging in to X](#undernet-logging-in-to-x). |
+| Login of the bot | The bot's account on the network: X on Undernet, Q on QuakeNet, NickServ elsewhere. Passwords are typed twice and never shown, and are kept only in the bot's `.env`. On NickServ the bot can log in with SASL, before it joins anything (Libera.Chat); otherwise it sends IDENTIFY. When someone else has its nick, it asks NickServ to free it. See [Undernet: logging in to X](#undernet-logging-in-to-x). |
 | User modes | `+x` hides the bot's host on Undernet and QuakeNet, after it has logged in |
+| Host saved for new users | How the bot recognizes users: `1` `*!*@host`, `2` `*!ident@host`, `3` `nick!ident@host`, or `4` `nick!*@*` only while the user is logged in to NickServ, X or Q with an account of the same name. The manager recommends one for the network: `1` on Undernet and QuakeNet (with `+x` the host carries the account), `4` where there is NickServ. See [How users log in](#how-users-log-in). |
+| How users log in | With a password (the safest), or by host only, without a password |
 | Environment, ports, advanced settings | Press Enter to keep the suggested values |
 | Auto-start with 'start all' | Only for `Manager.py start`. Restarting after a reboot is set in [Keep the bot running](#keep-the-bot-running). |
 | Start instance now | `y` starts the bot at once, so you can skip the start command in step 3 |
@@ -82,6 +85,20 @@ Do this right after the first start: **the first user who says hello becomes the
 ```
 
 The bot recognizes you by your host. From another host, log in with `/msg MyBot auth <username> <password>`; `/msg MyBot auth save` remembers that host.
+
+`hello` can also choose how users are recognized, for example `/msg MyBot hello 4 host`: the type of host and the login, as in [How users log in](#how-users-log-in). With type 4 the bot also saves your current host, so that you never lock yourself out.
+
+### How users log in
+
+Two choices, made when the bot is created and changed later by an owner with `!botset`:
+
+| | |
+|---|---|
+| `!botset hostmask <1-4>` | The host saved for new users: `1` `*!*@host`, `2` `*!ident@host`, `3` `nick!ident@host`, `4` `nick!*@*`. Users added before keep their hosts. `!add` can choose another one for some users: `!add op Nick -4`. |
+| `!botset login password` | Users log in with `auth` after setting a password with `pass`. When the bot sees them on a channel from a saved host, it logs them in by itself. This is the default. |
+| `!botset login host` | Users are listened to as soon as their host fits, without a password. Whoever has the same host has the same access, so use it with types 2 or 3. |
+
+A host `nick!*@*` gives access only while the user is logged in to the network's service (NickServ, X or Q) with an account named like the nick or like the user. The bot asks the server with `/whois` and runs the command as soon as the answer comes, without a password; someone who only borrows the nick gets nothing. `!botset` alone shows the current choices. Owners only.
 
 ### 5. Prepare the channel
 
@@ -174,7 +191,7 @@ To delete a bot, run `python3 Launcher.py manager` and choose *Delete instance*.
 
 ## Configuration
 
-The settings of a bot are in `instances/<name>/.env`. Edit the file, then restart the bot. It contains passwords, so never share it.
+The settings of a bot are in `instances/<name>/.env`. Edit the file, then restart the bot. It contains passwords, so never share it. The manager changes the users, the login and the bot's service login without editing the file: `python3 Launcher.py manager`, then *Advanced*.
 
 | Setting | Meaning |
 |---|---|
@@ -185,6 +202,8 @@ The settings of a bot are in `instances/<name>/.env`. Edit the file, then restar
 | `BLACKBOT_SOURCE_IP` | Local IP address to connect from, on servers with several |
 | `BLACKBOT_CHANNELS` | Channels joined at the start |
 | `BLACKBOT_UNDERNET_...`, `BLACKBOT_QUAKENET_...`, `BLACKBOT_NICKSERV_...` | Login on the network |
+| `BLACKBOT_NICKSERV_SASL` | `true`: log in to NickServ with SASL while connecting (Libera.Chat) |
+| `BLACKBOT_DEFAULT_HOSTNAME`, `BLACKBOT_LOGIN_MODE` | Host type of new users (1-4) and `password` or `host`; see [How users log in](#how-users-log-in). An owner's `!botset` comes first. |
 | `BLACKBOT_USER_MODES` | Modes the bot sets on itself, such as `+x` |
 | `BLACKBOT_COMMAND_CHAR` | Command character, normally `!` |
 | `BLACKBOT_AUTO_UPDATE_ENABLED` | `false` turns automatic updates off |
@@ -402,7 +421,7 @@ They are described in [Several channels](#several-channels).
 
 | Command | Action |
 |---|---|
-| `!add <voice\|op\|admin\|manager\|master\|owner> <nick> ...` | Give access to users who are on the channel |
+| `!add <voice\|op\|admin\|manager\|master\|owner> <nick> ... [-1\|-2\|-3\|-4]` | Give access to users who are on the channel. The number chooses the type of host (see [How users log in](#how-users-log-in)) |
 | `!delacc <nick> ...` | Take their access on the channel |
 | `!del <user>` | Delete a user |
 | `!userlist [global]` | List the users with access (op and above) |
@@ -473,6 +492,7 @@ With `-type 1` only users with access may vote. `!set +votegreet` tells users wh
 | `!rehash` | Load changed code and settings without leaving IRC |
 | `!nick <new nick>` | Change the bot's nick until the next restart. The permanent one is `BLACKBOT_NICKNAME` in `.env`. |
 | `!away [message\|off]` | Show or change the bot's away message; it is kept after a restart |
+| `!botset [hostmask <1-4>\|login <password\|host>]` | How the bot recognizes its users and whether they need a password. See [How users log in](#how-users-log-in) |
 | `!restart`, `!die`, `!jump` | Restart, stop, or change the server |
 | `!status`, `!uptime` | Resource usage and uptime (masters too) |
 | `!update check`, `!update start` | Check for a new version, or install it |

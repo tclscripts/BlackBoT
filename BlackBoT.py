@@ -114,7 +114,7 @@ from core.cache_manager import (
 )
 from core.monitor_client import ensure_enrollment, send_heartbeat, send_monitor_offline
 from core.log import get_logger, install_excepthook, log_session_banner
-from core import cycle, output, protections, user_lists
+from core import cycle, output, protections, user_lists, user_login
 from core.ban_expiration_manager import BanExpirationManager, strip_hops
 from core.send_queue import SendQueue, ACTION
 from core.help import reply
@@ -1026,7 +1026,9 @@ class Bot(irc.IRCClient):
         # Start ban expiration manager
         if hasattr(self, 'ban_expiration_manager'):
             self.ban_expiration_manager.start()
-        if self._auth_configured():
+        if self._auth_configured() and self.authenticated:  # SASL already did it
+            self._regain_nick()
+        elif self._auth_configured():
             self.perform_authentication()
             logger.info("⏳ Waiting for services auth before joining channels.")
             return
@@ -1076,6 +1078,10 @@ class Bot(irc.IRCClient):
             cycle.after_line(self, command, params)
         except Exception as e:
             logger.error(f"cycle after {command}: {e}", exc_info=True)
+        try:
+            user_login.after_line(self, command, prefix, params)
+        except Exception as e:
+            logger.error(f"user_login after {command}: {e}", exc_info=True)
 
     def connectionLost(self, reason):
         # shutdown stats system
@@ -1820,6 +1826,61 @@ class Bot(irc.IRCClient):
         """Legacy method - redirects to universal auth"""
         self.perform_authentication()
 
+    # ── SASL: the login to NickServ before the connection is complete (Libera.Chat and others) ──
+    @staticmethod
+    def _sasl_wanted():
+        return bool(getattr(s, "nickserv_sasl", False) and s.nickserv_login_enabled and s.nickserv_password)
+
+    def register(self, nickname, hostname="foo", servername="bar"):
+        if self._sasl_wanted():
+            self._sasl_state = "asked"
+            self._raw_line("CAP REQ :sasl")  # before NICK and USER, so the server waits for CAP END
+            reactor.callLater(20, self._sasl_end, "no answer to SASL")
+        super().register(nickname, hostname, servername)
+
+    def _raw_line(self, line):
+        self.transport.write((line + "\r\n").encode("utf-8"))
+
+    def _sasl_end(self, problem=None):
+        if getattr(self, "_sasl_state", None) in (None, "done"):
+            return
+        self._sasl_state = "done"
+        if problem:
+            logger.warning(f"⚠️ SASL: {problem}; the bot will IDENTIFY to {s.nickserv_nick} instead")
+        self._raw_line("CAP END")
+
+    def irc_CAP(self, prefix, params):
+        if getattr(self, "_sasl_state", None) != "asked" or len(params) < 3:
+            return
+        if params[1] == "ACK" and "sasl" in params[2].lower().split():
+            self._sasl_state = "plain"
+            self._raw_line("AUTHENTICATE PLAIN")
+        elif params[1] == "NAK":
+            self._sasl_end("the server does not offer it")
+
+    def irc_AUTHENTICATE(self, prefix, params):
+        if getattr(self, "_sasl_state", None) != "plain" or not params or params[0] != "+":
+            return
+        import base64
+        account = s.nickserv_botnick or s.nickname
+        token = base64.b64encode(f"{account}\0{account}\0{s.nickserv_password}".encode("utf-8")).decode()
+        for start in range(0, len(token), 400):
+            self._raw_line(f"AUTHENTICATE {token[start:start + 400]}")
+        if len(token) % 400 == 0:
+            self._raw_line("AUTHENTICATE +")
+
+    def irc_RPL_SASLSUCCESS(self, prefix, params):
+        self.authenticated = True
+        self.auth_method = "nickserv"
+        logger.info(f"✅ Logged in to {s.nickserv_nick} with SASL")
+        self._sasl_end()
+
+    def _sasl_failed(self, prefix, params):
+        self._sasl_end(params[-1] if params else "refused")
+
+    irc_903 = irc_RPL_SASLSUCCESS
+    irc_904 = irc_905 = irc_906 = irc_908 = irc_ERR_SASLFAIL = _sasl_failed
+
     def perform_authentication(self):
         """
         Universal authentication method supporting:
@@ -1916,9 +1977,16 @@ class Bot(irc.IRCClient):
         if self.nickserv_waiting:
             self._auth_failed("no answer from the service", final=False)
 
+    def _regain_nick(self):
+        """Logged in to NickServ while another one has the bot's nick: NickServ sends that one away."""
+        if self.auth_method == "nickserv" and self.nickname.lower() != s.nickname.lower():
+            logger.info(f"🔁 Asking {s.nickserv_nick} to free the nick {s.nickname}")
+            self.sendLine(f"PRIVMSG {s.nickserv_nick} :GHOST {s.nickname}")
+
     def _auth_succeeded(self):
         logger.info(f"✅ Logged in to {self._auth_service()}")
         self.authenticated = True
+        self._regain_nick()
         self._auth_answered()
         self._join_channels()  # also when already joined: some channels open only after login
 
@@ -2049,11 +2117,16 @@ class Bot(irc.IRCClient):
                 "public": True
             }
         lhost = self.get_hostname(nick, host, 0)
-        info = self.sql.sqlite_handle(self.botId, nick, lhost)
+        line = getattr(self, "_current_line", None)
+        if line and line[0].split("!")[0].lower() != nick.lower():
+            line = None
+        info = user_login.find(self, nick, host, line)
+        if info == "wait":  # nick!*@*: the command is given again when the server says who it is
+            return None
+        how = None
 
         if info:
-            userId = info[0]
-            handle = info[1]
+            userId, handle, how = info
         else:
             userId = None
             for uid, data in self.logged_in_users.items():
@@ -2071,6 +2144,9 @@ class Bot(irc.IRCClient):
                 self.send_notice(nick, f"Your access is suspended{' on ' + channel if suspended[0][1] else ''}"
                                        + (f": {reason}" if reason else "."))
             return None
+        if user_login.trusted_without_password(self, how):
+            user_login.log_in(self, userId, nick, lhost)
+            return {"sql": self.sql, "userId": userId, "handle": handle, "lhost": lhost}
         stored_hash = self.sql.sqlite_get_user_password(userId)
         if not stored_hash:
             self.send_message(nick,
@@ -2561,7 +2637,7 @@ class Bot(irc.IRCClient):
 
                 if userId and not self.is_logged_in(userId, lhost):
                     stored_hash = self.sql.sqlite_get_user_password(userId)
-                    if not stored_hash:
+                    if not stored_hash and user_login.mode(self) != "host":
                         return
                     autologin_setting = self.sql.sqlite_get_user_setting(self.botId, userId, 'autologin')
                     if autologin_setting is not None and autologin_setting == "0":
@@ -2772,6 +2848,7 @@ class Bot(irc.IRCClient):
             logger.info(f"ℹ️ {self._auth_service()} says: {message}")
 
     def privmsg(self, user, channel, msg):
+        self._current_line = (user, channel, msg)  # given again when a login waits for WHOIS
         nick = user.split("!")[0]
         host = user.split("!")[1]
         ident = user.split("!", 1)[1].split("@", 1)[0]
@@ -3522,7 +3599,7 @@ class Bot(irc.IRCClient):
             if host_type > 0 and host_type in formats:
                 return formats[host_type]
             else:
-                default_type = getattr(s, "default_hostname", 1)
+                default_type = user_login.key_kind(self)  # botset hostmask, else BLACKBOT_DEFAULT_HOSTNAME
                 return formats.get(default_type, f"*!{ident}@{host_only}")
 
         except Exception:

@@ -1,6 +1,6 @@
 import functools
 import time
-from core import cycle, undernet_tools
+from core import cycle, undernet_tools, user_login
 from core import bot_commands, channel_commands, help_queue, lang, link_commands, links, module_commands, output, user_commands, user_lists
 from core.ban_expiration_manager import split_realname
 from core.channel_settings import forget as forget_settings, get as channel_setting, parse_time
@@ -1118,18 +1118,31 @@ def cmd_jump(self, channel, feedback, nick, host, msg):  # jump command
 def cmd_hello(self, channel, feedback, nick, host, msg):
     if not self.unbind_hello and not self.sql.sqlite_isBossOwner(self.botId):  # only until the bot has an owner
         sql_instance = self.sql
+        number, login, _ = bot_commands._login_choices((msg or "").split())
+        if number:
+            user_login.choose(self, "hostmask", number)
+        if login:
+            user_login.choose(self, "login", login)
         userId = sql_instance.sqlite_add_user(self.botId, nick, '')
         accessId = sql_instance.sqlite_get_access_id('N')
-        hostname = self.get_hostname(nick, host, 0)
+        ident, _, address = (host or "").partition("@")
+        hostname = user_login.mask_for(self, nick, ident, address)
         sql_instance.sqlite_add_user_host(self.botId, userId, hostname)
+        if user_login.is_account_mask(hostname):  # and the host of now, so that the owner is never locked out
+            sql_instance.sqlite_add_user_host(self.botId, userId, self.get_hostname(nick, host, 0))
         sql_instance.sqlite_add_global_access(self.botId, userId, accessId, self.nickname)
         self.msg(nick,
-                 f"👋 Hello, {nick}! You are now recognized as my owner (God mode).")
+                 f"👋 Hello, {nick}! You are now recognized as my owner (God mode), as {hostname}.")
+        self.msg(nick, f"⚙️ {user_login.describe(self)} To change it: /msg {self.nickname} botset")
 
-        self.msg(nick,
-                 f"🔑 Please set your password to protect this status:\n"
-                 f"   /msg {self.nickname} pass <your_password>\n"
-                 f"(you can later change it with: /msg {self.nickname} newpass <new_password>)")
+        if user_login.mode(self) == "host":
+            self.msg(nick, f"🔑 A password is not needed, but it lets you log in from another host:\n"
+                           f"   /msg {self.nickname} pass <your_password>")
+        else:
+            self.msg(nick,
+                     f"🔑 Please set your password to protect this status:\n"
+                     f"   /msg {self.nickname} pass <your_password>\n"
+                     f"(you can later change it with: /msg {self.nickname} newpass <new_password>)")
 
         self.msg(nick,
                  f"📧 To enable password recovery, register an email address:\n"
@@ -1260,7 +1273,7 @@ def cmd_add(self, channel, feedback, nick, host, msg):
 
     args = msg.strip().split()
     if len(args) < 2:
-        self.send_message(feedback, f"⚠️ Usage: {config.char}add <role> <nick1> <nick2> ...")
+        self.send_message(feedback, f"⚠️ Usage: {config.char}add <role> <nick1> <nick2> ... [-1|-2|-3|-4]")
         return
 
     role = args[0].lower()
@@ -1279,7 +1292,7 @@ def cmd_add(self, channel, feedback, nick, host, msg):
         return
 
     flag = role_map[role]
-    targets = args[1:]
+    number, _, targets = bot_commands._login_choices(args[1:])  # -1 .. -4: the type of host for these users
 
     if not targets:
         self.send_message(feedback, "⚠️ Please specify at least one user.")
@@ -1320,9 +1333,12 @@ def cmd_add(self, channel, feedback, nick, host, msg):
         tnick = user_info[1]
         tident = user_info[2]
         thost = user_info[3]
-        thost_mask = self.get_hostname(tnick, f"{tident}@{thost}", 0)
+        thost_mask = user_login.mask_for(self, tnick, tident, thost, number)
 
-        db_info = self.sql.sqlite_handle(self.botId, tnick, f"{thost_mask}")
+        if user_login.is_account_mask(thost_mask):
+            db_info = next(iter(self.sql.sqlite_account_users(self.botId, tnick)), None)
+        else:
+            db_info = self.sql.sqlite_handle(self.botId, tnick, f"{tident}@{thost}")
         exists = db_info
         target_userId = db_info[0] if db_info else self.sql.sqlite_create_user_with_host(self.botId, tnick, thost_mask)
 

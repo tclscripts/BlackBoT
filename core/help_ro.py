@@ -91,6 +91,14 @@ TEXTS = {
     # ── channel and bot ──
     "Send a private greeting to the owner when the bot is fresh/just started.":
         "Prima comanda pentru un robotel nou: cine o da devine ownerul lui.",
+    "Become the owner of a new bot, before anybody else does.":
+        "Prima comanda pentru un robotel nou: cine o da devine ownerul lui.",
+    "The number is the type of host saved for users: 1 *!*@host, 2 *!ident@host, 3 nick!ident@host, 4 nick!*@* while logged in to NickServ, X or Q with an account of that name. password: users log in with auth; host: their host is enough. Without them the .env of the bot decides; botset changes them later.":
+        "Numarul e tipul de host salvat pentru useri: 1 *!*@host, 2 *!ident@host, 3 nick!ident@host, 4 nick!*@* cat timp sunt logati la NickServ, X sau Q cu un cont cu acel nume. password: userii se logheaza cu auth; host: le ajunge hostul. Fara ele decide .env-ul robotelului; botset le schimba mai tarziu.",
+    "How the bot knows its users: the type of host saved for new users, and whether they need a password.":
+        "Cum isi recunoaste robotelul userii: tipul de host salvat pentru userii noi si daca le trebuie parola.",
+    "Host types: 1 *!*@host, 2 *!ident@host, 3 nick!ident@host, 4 nick!*@* only while the user is logged in to NickServ, X or Q with an account of that name. login host: users are listened to as soon as their host fits, without auth. Users added before keep their hosts.":
+        "Tipuri de host: 1 *!*@host, 2 *!ident@host, 3 nick!ident@host, 4 nick!*@* doar cat timp userul e logat la NickServ, X sau Q cu un cont cu acel nume. login host: userii sunt ascultati imediat ce hostul se potriveste, fara auth. Userii adaugati inainte isi pastreaza hosturile.",
     "Join and register a channel in the database.": "Intra pe un canal si il salveaza in baza de date.",
     "Persists in DB and bot will rejoin on next start.": "Canalul ramane salvat, robotelul intra pe el la fiecare pornire.",
     "Part and unregister a channel from the database.": "Iese de pe un canal si il scoate din baza de date.",
@@ -173,6 +181,8 @@ TEXTS = {
 
     # ── users ──
     "Give access on the channel to users who are on it.": "Da access pe canal unor useri care sunt pe el.",
+    "The number is the type of host (see botset); without it the choice of the bot is used. A level below your own. owner and master are for all channels, the others for this one. A master has every command of the channels, but not those of the owners, such as die, restart or rehash.":
+        "Numarul e tipul de host (vezi botset); fara el se foloseste alegerea robotelului. Doar un nivel sub al tau. owner si master sunt pentru toate canalele, celelalte doar pentru acesta. Un master are toate comenzile canalelor, dar nu si pe cele ale ownerilor, cum ar fi die, restart sau rehash.",
     "A level below your own. owner and master are for all channels, the others for this one. A master has every command of the channels, but not those of the owners, such as die, restart or rehash.":
         "Doar un nivel sub al tau. owner si master sunt pentru toate canalele, celelalte doar pentru acesta. Un master are toate comenzile canalelor, dar nu si pe cele ale ownerilor, cum ar fi die, restart sau rehash.",
     "List the users with access on the channel, or on all channels.":
